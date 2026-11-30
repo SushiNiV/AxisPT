@@ -40,6 +40,7 @@ function DocumentsStudentForm() {
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmState, setConfirmState] = useState({ isOpen: false });
 
   // Filter State
   const [isFilterOpen, setIsFilterOpen] = useState(false);
@@ -97,13 +98,34 @@ function DocumentsStudentForm() {
     fetchForm();
   }, [selectedStudentId]);
 
-  // Save handler
+    const closeConfirm = () => setConfirmState({ isOpen: false });
+  const openAlert = (title, message, variant = 'info') =>
+    setConfirmState({ isOpen: true, title, message, variant, isAlert: true, onConfirm: closeConfirm, onCancel: closeConfirm });
+
+  // Button click: ask before writing, and show what will happen.
+  const requestSave = () => {
+    if (!selectedStudentId || !formData) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'Save changes to this student form?',
+      message: 'Only the fields you edited will be updated. This cannot be undone.',
+      variant: 'warning',
+      isAlert: false,
+      confirmLabel: 'SAVE',
+      cancelLabel: 'CANCEL',
+      onConfirm: handleSave,
+      onCancel: closeConfirm,
+    });
+  };
+
+  // Confirmed: write the form. The backend diffs against the stored record
+  // and saves only the fields that changed.
   const handleSave = async () => {
+    if (!selectedStudentId || !formData) return;
     setIsSaving(true);
     try {
       const token = sessionStorage.getItem('token') || localStorage.getItem('token');
-      // Note: You need a backend route to handle this PUT request
-      const res = await fetch(`${process.env.REACT_APP_API_URL}/admin/students/${selectedStudentId}`, {
+      const res = await fetch(`${process.env.REACT_APP_API_URL}/admin/student-form/${selectedStudentId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -111,15 +133,20 @@ function DocumentsStudentForm() {
         },
         body: JSON.stringify(formData)
       });
-      if (res.ok) {
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        closeConfirm();
         setIsEditing(false);
         fetchStudents();
+        openAlert('Changes Saved', 'The student form has been updated.', 'success');
       } else {
-        alert("Failed to save changes. Make sure the backend route exists.");
+        closeConfirm();
+        openAlert('Save Failed', json.message || 'Failed to save changes.', 'danger');
       }
     } catch (err) {
       console.error(err);
-      alert("Error saving changes.");
+      closeConfirm();
+      openAlert('Error', 'An unexpected error occurred.', 'danger');
     } finally {
       setIsSaving(false);
     }
@@ -388,7 +415,7 @@ function DocumentsStudentForm() {
                       Cancel
                     </Button>
                     <Button 
-                      onClick={handleSave} 
+                      onClick={requestSave} 
                       disabled={isSaving} 
                       className="shadow-lift" 
                     >
@@ -472,7 +499,7 @@ function DocumentsStudentForm() {
         onRequestEdit={() => setShowBulkPrintConfirm(true)} onClose={() => {}} onSuccess={() => {}} 
         onClear={clearSelection} onDelete={null} 
       />
-
+      {/* Print Confirmation */}
       <ConfirmationModal
         isOpen={showBulkPrintConfirm} title={`Print ${selectedStudentIds.length} Student Forms?`}
         message="This will generate and format PDF documents for all selected students. Continue?"
@@ -480,6 +507,19 @@ function DocumentsStudentForm() {
         loading={isPreparingPrint} onConfirm={handlePrint} onCancel={() => setShowBulkPrintConfirm(false)}
       />
 
+      {/* Edit Confirmation */}
+      <ConfirmationModal
+        isOpen={confirmState.isOpen}
+        title={confirmState.title}
+        message={confirmState.message}
+        variant={confirmState.variant}
+        isAlert={confirmState.isAlert}
+        confirmLabel={confirmState.confirmLabel}
+        cancelLabel={confirmState.cancelLabel}
+        loading={isSaving && !confirmState.isAlert}
+        onConfirm={confirmState.onConfirm}
+        onCancel={confirmState.onCancel}
+      />
       {printForms.length > 0 && createPortal(
         <div id="print-portal-root">
           {printForms.map(({ studentId, data }) => (

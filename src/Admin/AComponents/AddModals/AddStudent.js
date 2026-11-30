@@ -33,54 +33,6 @@ const AddStudent = ({ onClose, onSuccess, studentToEdit = null, initialData = nu
     awardsHonors: '', hobbiesInterests: '', futureCareer: '', academicClubsExtracurr: ''
   });
 
-  // --- VALIDATION HELPER ---
-  const sanitizeInput = (name, value) => {
-    // 1. Name fields (Letters, spaces, hyphens, periods, apostrophes only)
-    const nameFields = [
-      'firstName', 'middleName', 'lastName', 'suffix', 'placeOfBirth', 'religion', 
-      'fatherFirstName', 'fatherMiddleName', 'fatherLastName', 'fatherSuffix',
-      'motherFirstName', 'motherMiddleName', 'motherLastName', 'motherSuffix',
-      'guardianFirstName', 'guardianMiddleName', 'guardianLastName', 'guardianSuffix',
-      'permCity', 'permProvince', 'provCity', 'provProvince', 'highschoolGraduated'
-    ];
-    if (nameFields.includes(name)) {
-      return value.replace(/[^a-zA-Z\s.'-]/g, '');
-    }
-
-    // 2. Alphanumeric fields (Letters, numbers, hyphens, underscores)
-    if (name === 'studentNumber') {
-      return value.replace(/[^a-zA-Z0-9-]/g, '');
-    }
-
-    // 3. Phone/Number fields (Numbers, +, -, spaces)
-    // Mobile numbers: digits only, max 11 (e.g. 09171234567)
-    const mobileFields = ['phoneNumber', 'fatherContact', 'motherContact', 'guardianContact'];
-    if (mobileFields.includes(name)) {
-      return value.replace(/\D/g, '').slice(0, 11);
-    }
-    // Landline: numbers, +, -, spaces, parentheses (formats vary)
-    if (name === 'landline') {
-      return value.replace(/[^0-9+\-\s()]/g, '');
-    }
-
-    // 4. Pure numbers
-    const numberFields = ['height', 'weight', 'noSiblings', 'hsFinalGWA'];
-    if (numberFields.includes(name)) {
-      return value.replace(/[^0-9.]/g, '');
-    }
-
-    // 5. Address fields (Letters, numbers, spaces, hyphens, commas, #, periods)
-    const addressFields = [
-      'permHouseNo', 'permStreet', 'permBarangay', 'provHouseNo', 'provStreet', 'provBarangay', 'schoolAddress'
-    ];
-    if (addressFields.includes(name)) {
-      return value.replace(/[^a-zA-Z0-9\s.,#-]/g, '');
-    }
-
-    // Default: Return raw value for things like email, language, awards, etc.
-    return value;
-  };
-
   useEffect(() => {
     const fetchPrograms = async () => {
       const token = sessionStorage.getItem('token') || localStorage.getItem('token');
@@ -221,22 +173,13 @@ const AddStudent = ({ onClose, onSuccess, studentToEdit = null, initialData = nu
       return;
     }
 
-    // Apply sanitization for text inputs
-    const sanitizedValue = type === 'checkbox' ? checked : sanitizeInput(name, value);
-
-    setFormData(prev => ({ ...prev, [name]: sanitizedValue }));
+    setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!formData.firstName || !formData.lastName || !formData.studentNumber || !formData.email || !formData.programId || !formData.yearLevel) {
       openAlert('Missing Fields', 'Please fill in all required primary fields.', 'warning');
-      return;
-    }
-    const badMobile = ['phoneNumber', 'fatherContact', 'motherContact', 'guardianContact']
-      .some((f) => formData[f] && formData[f].length !== 11);
-    if (badMobile) {
-      openAlert('Invalid Phone Number', 'Mobile and contact numbers must be exactly 11 digits (e.g. 09171234567).', 'warning');
       return;
     }
     if (hasStatusChanges && !formData.statusReason.trim()) {

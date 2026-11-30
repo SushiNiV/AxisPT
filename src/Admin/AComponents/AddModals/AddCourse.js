@@ -364,7 +364,7 @@ function AddCourse({ onClose, onSuccess, courseToEdit = null }) {
 
           {/* Prerequisites */}
           <div>
-            <h4 className="mb-4 text-sm font-semibold text-ink border-t border-line pt-6">Prerequisites</h4>
+            <h4 className="mb-4 text-sm font-semibold text-ink border-t !border-line pt-6">Prerequisites</h4>
             <div className="space-y-3">
               <div className="relative" ref={prereqRef}>
                 <TextField label="Search Prerequisites" value={prereqSearch} onChange={(e) => { setPrereqSearch(e.target.value); setShowPrereqDropdown(true); }} onFocus={() => setShowPrereqDropdown(true)} placeholder="Type to search courses..." />
@@ -429,7 +429,7 @@ function AddCourse({ onClose, onSuccess, courseToEdit = null }) {
             {assignments.length > 0 && (
               <div className="mt-4 space-y-2">
                 {assignments.map((assignment, idx) => (
-                  <div key={idx} className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface-2 px-4 py-3">
+                  <div key={idx} className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border !border-line bg-surface-2 px-4 py-3">
                     <div>
                       <p className="text-sm font-semibold text-ink">{assignment.program_abbr || assignment.curriculum_name}</p>
                       <p className="text-xs text-ink-2">

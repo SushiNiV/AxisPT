@@ -14,6 +14,8 @@ const StudentManageModel = require('./studentmanageModel');
 const GradeManageModel = require('./grademanageModel');
 const GradingEngine = require('../services/gradingEngine');
 const db = require('../config/db');
+const HttpError = require('../../utils/httpError');
+
 
 /** Student-form codes for the "who supports your studies" answer. */
 const SUPPORT_CODES = {
@@ -31,6 +33,32 @@ const TRANSPO_CODES = {
   '> P100': '>P100',
 };
 
+const INCOME_OPTIONS = ['Below P20K', 'P21K to P40K', 'P41K to P60K', 'Above P80K'];
+const LIVING_IN_OPTIONS = ['Dorm/Boarding House', "Parent's House", "Relative's House", 'Other'];
+const ORDINAL_OPTIONS = ['Only Child', 'Eldest Child', 'Middle Child', 'Youngest Child'];
+
+/** Form key -> the key the student model reads. */
+const FORM_TO_MODEL = {
+  firstname: 'first_name', lastname: 'last_name', middlename: 'middle_name',
+  landline_no: 'landline', language_dialects: 'language_dialect', pubpriv_hs: 'pub_priv_hs',
+};
+
+/** Canonical option matching a typed value or a form code; '' when blank. */
+function toOption(value, field, options, codes = {}) {
+  const text = String(value ?? '').trim().toLowerCase();
+  if (!text) return '';
+  const hit = options.find((o) => o.toLowerCase() === text || String(codes[o] ?? '').toLowerCase() === text);
+  if (!hit) throw new HttpError(400, `${field} must be one of: ${options.join(', ')}.`);
+  return hit;
+}
+
+function toLivingStatus(value) {
+  const s = String(value ?? '').trim().toLowerCase();
+  if (s === 'living' || s === 'alive') return 'Living';
+  if (s === 'deceased' || s === 'dead') return 'Deceased';
+  return undefined;
+}
+
 const upper = (value) => (value ? value.toUpperCase() : null);
 const emptyScores = () => ({ Prelim: {}, Midterm: {}, Final: {} });
 const unitsOf = (row) => ({
@@ -38,15 +66,10 @@ const unitsOf = (row) => ({
   lab: row.lab_units || 0,
   total: row.total_units || (row.lec_units || 0) + (row.lab_units || 0),
 });
-const parsePrereqTokens = (value) => {
-  if (value == null) return [];
-  const list = Array.isArray(value) ? value : String(value).split(/[,;/]+/);
-  return list.map((t) => String(t).trim()).filter(Boolean);
-};
 
 /** Columns shared by the two enrolment-context queries. */
 const CONTEXT_SELECT = `
-  SELECT se.curriculum_id, se.year_level, se.semester_id, se.year_id,
+  SELECT se.curriculum_id, se.year_level, se.semester_id, se.year_id, se.assignment_id,
          sem.semester_label, sec.section_name,
          f.first_name AS adviser_first_name, f.last_name AS adviser_last_name
     FROM student_education se
@@ -54,6 +77,16 @@ const CONTEXT_SELECT = `
     LEFT JOIN section_assignments sa ON sa.assignment_id = se.assignment_id
     LEFT JOIN sections sec ON sec.section_id = sa.section_id
     LEFT JOIN faculties f ON f.faculty_id = sa.adviser_id`;
+
+const shortName = (f) => `${f.last_name}${f.first_name ? `, ${f.first_name.charAt(0)}.` : ''}`;
+
+function formatCourseFaculty(lecture, laboratory) {
+  if (lecture.length && laboratory.length) {
+    return `Lec: ${lecture.join('; ')} / Lab: ${laboratory.join('; ')}`;
+  }
+  if (laboratory.length) return `Lab: ${laboratory.join('; ')}`;
+  return lecture.join('; ') || null;
+}
 
 class DocumentModel {
   // -------------------------------------------------------------------------
@@ -65,10 +98,12 @@ class DocumentModel {
    * @param {number} studentId
    * @returns {Promise<object|null>}
    */
-  static async getStudentFormData(studentId) {
-    const student = await StudentManageModel.getById(studentId);
-    if (!student) return null;
-
+    /**
+   * The student's profile with the answer codes the printed form expects.
+   * @param {object} student
+   * @returns {object}
+   */
+  static toFormData(student) {
     return {
       ...student,
       language_dialects: student.language_dialect,
@@ -83,6 +118,74 @@ class DocumentModel {
         : null,
       ordinal_position: upper(student.ordinal_position),
     };
+  }
+
+  /**
+   * @param {number} studentId
+   * @returns {Promise<object|null>}
+   */
+  static async getStudentFormData(studentId) {
+    const student = await StudentManageModel.getById(studentId);
+    return student ? DocumentModel.toFormData(student) : null;
+  }
+
+  /**
+   * Inverse of toFormData: the form payload -> the input StudentManageModel.update expects.
+   * Only fields the admin actually changed are returned, so stale copies are never saved.
+   * @param {object} existing
+   * @param {object} form
+   * @returns {object}
+   */
+  static toStudentInput(existing, form) {
+    const before = DocumentModel.toFormData(existing);
+    const after = { ...before, ...form };
+    const changed = (k) => JSON.stringify(after[k]) !== JSON.stringify(before[k]);
+    const input = {};
+
+    // Plain fields (family, choice and section fields are handled below).
+    const special = new Set(['support', 'parents_income', 'living_in', 'daily_transpo_expense', 'ordinal_position', 'section']);
+    for (const key of Object.keys(after)) {
+      if (!changed(key) || special.has(key) || /^(father|mother|guardian)_/.test(key)) continue;
+      input[FORM_TO_MODEL[key] ?? key] = after[key];
+    }
+
+    const enums = { pub_priv_hs: ['Public', 'Private'], sex: ['Male', 'Female'], civil_status: ['Single', 'Married', 'Widowed', 'Separated'] };
+    for (const [key, options] of Object.entries(enums)) {
+      if (key in input) input[key] = toOption(input[key], key, options);
+    }
+
+    // Choice fields: form codes -> the values the Add/Update Student modal uses.
+    if (changed('support')) {
+      const items = [].concat(after.support ?? []).map((s) => String(s).trim()).filter(Boolean);
+      if (items.length > 1) throw new HttpError(400, 'Only one source of support can be saved.');
+      input.support = toOption(items[0], 'support', Object.keys(SUPPORT_CODES), SUPPORT_CODES);
+    }
+    const choices = [
+      ['parents_income', INCOME_OPTIONS, {}],
+      ['living_in', LIVING_IN_OPTIONS, {}],
+      ['ordinal_position', ORDINAL_OPTIONS, {}],
+      ['daily_transpo_expense', Object.keys(TRANSPO_CODES), TRANSPO_CODES],
+    ];
+    for (const [field, options, codes] of choices) {
+      if (changed(field)) input[field] = toOption(after[field], field, options, codes);
+    }
+
+    if (changed('section')) input.section_name = String(after.section ?? '').trim();
+
+    // Family members are replaced as a whole row, so send every part when any part changed.
+    for (const p of ['father', 'mother', 'guardian']) {
+      const touched = Object.keys(after).some((k) => k.startsWith(`${p}_`) && k !== `${p}_name` && changed(k));
+      if (!touched) continue;
+      const edited = (a, b) => (changed(a) ? after[a] : after[b]);
+      for (const part of ['firstname', 'middlename', 'lastname', 'suffix', 'occupation']) {
+        input[`${p}_${part}`] = after[`${p}_${part}`];
+      }
+      input[`${p}_contact`] = edited(`${p}_contact_no`, `${p}_contact`);
+      const status = toLivingStatus(edited(`${p}_alive`, `${p}_status`));
+      if (p !== 'guardian' && status) input[`${p}_status`] = status;
+    }
+
+    return input;
   }
 
   /**
@@ -117,7 +220,7 @@ class DocumentModel {
 
     const context = await this._findEnrolmentContext(studentId, period);
     if (!context) return null;
-
+    if (period?.yearLevel || period?.semesterId) context.assignment_id = null;
     return this._buildTermGradeDocument(student, context);
   }
 
@@ -237,7 +340,10 @@ class DocumentModel {
       return { ...header, prelimCourses: [], midtermCourses: [], finalCourses: [] };
     }
 
-    const { scoresByCourse, facultyByCourse } = await this._loadScores(studentId, courses, context);
+    const [{ scoresByCourse, facultyByCourse }, assignedFaculty] = await Promise.all([
+      this._loadScores(studentId, courses, context),
+      this._loadAssignedFaculty(context.assignment_id, courses.map((c) => c.course_id)),
+    ]);
 
     // Grade maths per course, once: shared by the three term tables.
     const gradedCourses = courses.map((course) => {
@@ -271,7 +377,7 @@ class DocumentModel {
         transmuted,
         pointGrade: isFinal ? cumulative.finalGrade : pointGrade,
         remarks: isFinal ? cumulative.remarks : periodRemarks,
-        faculty: facultyByCourse.get(course.course_id) || null,
+        faculty: assignedFaculty.get(course.course_id) || facultyByCourse.get(course.course_id) || null,
       };
     });
 
@@ -315,6 +421,37 @@ class DocumentModel {
       }
     }
     return { scoresByCourse, facultyByCourse };
+  }
+
+    /**
+   * Assigned instructors per course for the student's section and term.
+   * Archived instructors are included on purpose: an old document keeps
+   * the names of who taught then.
+   * @private
+   * @returns {Promise<Map<number, string>>}
+   */
+  static async _loadAssignedFaculty(assignmentId, courseIds) {
+    const result = new Map();
+    if (!assignmentId || courseIds.length === 0) return result;
+
+    const { rows } = await db.query(
+      `SELECT scf.course_id, scf.role, f.last_name, f.first_name
+         FROM section_course_faculty scf
+         JOIN faculties f ON f.faculty_id = scf.faculty_id
+        WHERE scf.assignment_id = $1 AND scf.course_id = ANY($2::int[])
+        ORDER BY f.last_name, f.first_name`,
+      [assignmentId, courseIds]
+    );
+
+    const byCourse = new Map();
+    for (const r of rows) {
+      if (!byCourse.has(r.course_id)) byCourse.set(r.course_id, { lecture: [], laboratory: [] });
+      byCourse.get(r.course_id)[r.role].push(shortName(r));
+    }
+    for (const [courseId, { lecture, laboratory }] of byCourse) {
+      result.set(courseId, formatCourseFaculty(lecture, laboratory));
+    }
+    return result;
   }
 
   // -------------------------------------------------------------------------
@@ -422,7 +559,11 @@ class DocumentModel {
     const { rows } = await db.query(
       `SELECT cc.year_level, cc.semester_id, s.semester_label,
               co.course_id, co.course_code, co.course_name,
-              co.lec_units, co.lab_units, co.total_units, co.prerequisites
+              co.lec_units, co.lab_units, co.total_units,
+              (SELECT string_agg(p.course_code, ', ' ORDER BY p.course_code)
+                 FROM course_prerequisites cp
+                 JOIN courses p ON p.course_id = cp.prerequisite_course_id
+                WHERE cp.course_id = co.course_id) AS prerequisites
          FROM curriculum_courses cc
          JOIN courses co ON co.course_id = cc.course_id
          JOIN semester s ON s.semester_id = cc.semester_id
@@ -430,30 +571,6 @@ class DocumentModel {
         ORDER BY cc.year_level ASC, cc.semester_id ASC, co.course_code ASC`,
       [curriculumId]
     );
-
-    // Resolve prerequisite ids to course codes.
-    const prereqIds = [
-      ...new Set(
-        rows
-          .flatMap((r) => parsePrereqTokens(r.prerequisites))
-          .filter((t) => /^\d+$/.test(t))
-          .map(Number)
-      ),
-    ];
-    const codeById = new Map();
-    if (prereqIds.length) {
-      const { rows: codeRows } = await db.query(
-        'SELECT course_id, course_code FROM courses WHERE course_id = ANY($1::int[])',
-        [prereqIds]
-      );
-      for (const r of codeRows) codeById.set(Number(r.course_id), r.course_code);
-    }
-    const formatPrereqs = (value) => {
-      const codes = parsePrereqTokens(value).map((t) =>
-        /^\d+$/.test(t) ? (codeById.get(Number(t)) || t) : t
-      );
-      return codes.length ? codes.join(', ') : 'None';
-    };
 
     // Group by year level, then semester. Rows arrive already ordered.
     const years = new Map();
@@ -481,7 +598,7 @@ class DocumentModel {
         lecUnits: units.lec,
         labUnits: units.lab,
         totalUnits: units.total,
-        prerequisites: formatPrereqs(row.prerequisites),
+        prerequisites: row.prerequisites || 'None',
       });
       semester.totals.lec += units.lec;
       semester.totals.lab += units.lab;
@@ -535,5 +652,8 @@ class DocumentModel {
     return { facultyName: `${f.first_name}${middleInitial} ${f.last_name}${suffix}`.trim() };
   }
 }
+
+DocumentModel.SUPPORT_CODES = SUPPORT_CODES;
+DocumentModel.TRANSPO_CODES = TRANSPO_CODES;
 
 module.exports = DocumentModel;

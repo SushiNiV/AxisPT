@@ -1,15 +1,5 @@
 const db = require('../config/db');
 
-// "1,2" (or a legacy "{1,2}") -> ['1', '2']. getAll and getById each had their own
-// copy of this parsing, and only getById handled the braces.
-const parsePrereqTokens = (value) =>
-  String(value ?? '').replace(/[{}]/g, '').split(',').map((s) => s.trim()).filter(Boolean);
-
-const isNumericToken = (t) => /^\d+$/.test(t);
-
-const toPrereqString = (prerequisites) =>
-  Array.isArray(prerequisites) ? prerequisites.join(',') : prerequisites || null;
-
 // Every method that writes takes an optional `client` so it can join a transaction.
 class CourseModel {
   static async getAll(includeArchived = false) {
@@ -17,7 +7,13 @@ class CourseModel {
       SELECT
         c.course_id, c.course_code, c.course_name, c.lec_units, c.lab_units, c.total_units,
         c.course_desc, c.is_active, c.is_archived, c.archived_at, c.created_at, c.updated_at,
-        c.prerequisites, c.grading_scheme,
+        (SELECT string_agg(cp.prerequisite_course_id::text, ',' ORDER BY cp.prerequisite_course_id)
+           FROM course_prerequisites cp WHERE cp.course_id = c.course_id) AS prerequisites,
+        (SELECT string_agg(pc.course_code, ', ' ORDER BY pc.course_code)
+           FROM course_prerequisites cp
+           JOIN courses pc ON pc.course_id = cp.prerequisite_course_id
+          WHERE cp.course_id = c.course_id) AS prerequisite_codes,
+        c.grading_scheme,
         array_agg(DISTINCT p.program_abbr) FILTER (WHERE p.program_abbr IS NOT NULL) AS program_abbrs,
         (
           SELECT json_agg(json_build_object(
@@ -41,23 +37,7 @@ class CourseModel {
       ORDER BY c.course_code ASC
     `);
 
-    // Prerequisites are stored as ids ("1,2"); show their course codes alongside.
-    const tokens = rows.map((r) => parsePrereqTokens(r.prerequisites));
-    const ids = [...new Set(tokens.flat().filter(isNumericToken).map(Number))];
-
-    let idToCode = new Map();
-    if (ids.length > 0) {
-      const { rows: found } = await db.query(
-        'SELECT course_id, course_code FROM courses WHERE course_id = ANY($1::int[])',
-        [ids]
-      );
-      idToCode = new Map(found.map((r) => [String(r.course_id), r.course_code]));
-    }
-
-    return rows.map((row, i) => ({
-      ...row,
-      prerequisite_codes: tokens[i].map((t) => idToCode.get(t) || t).join(', '),
-    }));
+    return rows;
   }
 
   static async getById(courseId) {
@@ -66,24 +46,10 @@ class CourseModel {
     if (!course) return null;
 
     const [prerequisites, assignments] = await Promise.all([
-      CourseModel.resolvePrerequisiteIds(course.prerequisites),
+      CourseModel.getPrerequisiteIds(courseId),
       CourseModel.getAssignments(courseId),
     ]);
     return { ...course, prerequisites, assignments };
-  }
-
-  /** "1,2" or a mix of ids and course codes -> array of course ids. */
-  static async resolvePrerequisiteIds(value) {
-    const tokens = parsePrereqTokens(value);
-    const ids = tokens.filter(isNumericToken).map(Number);
-    const codes = tokens.filter((t) => !isNumericToken(t));
-    if (codes.length === 0) return ids;
-
-    const { rows } = await db.query(
-      'SELECT course_id FROM courses WHERE course_code = ANY($1::text[])',
-      [codes]
-    );
-    return [...ids, ...rows.map((r) => r.course_id)];
   }
 
   static async getAssignments(courseId) {
@@ -106,33 +72,61 @@ class CourseModel {
     return rows[0];
   }
 
+  static async getPrerequisiteIds(courseId, client = db) {
+    const { rows } = await client.query(
+      'SELECT prerequisite_course_id FROM course_prerequisites WHERE course_id = $1 ORDER BY prerequisite_course_id',
+      [courseId]
+    );
+    return rows.map((r) => r.prerequisite_course_id);
+  }
+
+  static async replacePrerequisites(courseId, prerequisiteIds, client = db) {
+    const ids = [
+      ...new Set(
+        (Array.isArray(prerequisiteIds) ? prerequisiteIds : [])
+          .map((v) => Number(v))
+          .filter(Number.isInteger)
+      ),
+    ].filter((id) => id !== Number(courseId));
+
+    await client.query('DELETE FROM course_prerequisites WHERE course_id = $1', [courseId]);
+    if (ids.length > 0) {
+      await client.query(
+        'INSERT INTO course_prerequisites (course_id, prerequisite_course_id) SELECT $1, UNNEST($2::int[])',
+        [courseId, ids]
+      );
+    }
+  }
+
   // total_units used to be left NULL on every course; it is now lec + lab.
+  
+    // total_units used to be left NULL on every course; it is now lec + lab.
   static async create(data, client = db) {
-    const { course_code, course_name, lec_units, lab_units, course_desc, is_active, prerequisites } = data;
+    const { course_code, course_name, lec_units, lab_units, course_desc, is_active } = data;
     const { rows } = await client.query(`
       INSERT INTO courses
-        (course_code, course_name, lec_units, lab_units, total_units, course_desc, is_active, prerequisites)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        (course_code, course_name, lec_units, lab_units, total_units, course_desc, is_active)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *
     `, [course_code, course_name, lec_units, lab_units, (lec_units || 0) + (lab_units || 0),
-        course_desc, is_active, toPrereqString(prerequisites)]);
+        course_desc, is_active]);
     return rows[0];
   }
 
   static async update(courseId, data, client = db) {
-    const { course_code, course_name, lec_units, lab_units, course_desc, prerequisites, grading_scheme } = data;
+    const { course_code, course_name, lec_units, lab_units, course_desc, grading_scheme } = data;
     const { rows } = await client.query(`
       UPDATE courses
          SET course_code = $1, course_name = $2, lec_units = $3, lab_units = $4,
-             total_units = $5, course_desc = $6, prerequisites = $7, grading_scheme = $8,
+             total_units = $5, course_desc = $6, grading_scheme = $7,
              updated_at = NOW()
-       WHERE course_id = $9
+       WHERE course_id = $8
        RETURNING *
     `, [course_code, course_name, lec_units, lab_units, (lec_units || 0) + (lab_units || 0),
-        course_desc, toPrereqString(prerequisites), grading_scheme || null, courseId]);
+        course_desc, grading_scheme || null, courseId]);
     return rows[0] || null;
   }
-
+  
   // Soft delete: the row stays, so grades and curricula that point to it keep working.
   static async archive(courseId, client = db) {
     const { rows } = await client.query(`

@@ -18,6 +18,7 @@ const FACULTY_SELECT = `
     f.program_id,
     f.account_status,
     f.account_status AS is_active,
+    f.is_external,
     d.designation_name,
     u.username,
     u.school_email AS email,
@@ -30,9 +31,30 @@ const FACULTY_SELECT = `
 `;
 
 class FacultyModel {
-  static async getAll(includeInactive = false) {
-    const where = includeInactive ? '' : 'WHERE f.account_status = true';
-    const { rows } = await db.query(`${FACULTY_SELECT} ${where} ORDER BY f.last_name ASC`);
+  /**
+   * Staff accounts by default. Pass { external: true } for external instructors
+   * (people with no login), so the account lists and counts never include them.
+   */
+  static async getAll(includeInactive = false, { external = false } = {}) {
+    const where = [];
+    const params = [];
+    if (external !== null) {
+      params.push(external);
+      where.push(`f.is_external = $${params.length}`);
+    }
+    if (!includeInactive) where.push('f.account_status = true');
+    const { rows } = await db.query(
+      `${FACULTY_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY f.last_name ASC`,
+      params
+    );
+    return rows;
+  }
+
+  /** Everyone who can be assigned to teach: CPT staff and external instructors. */
+  static async getAssignable() {
+    const { rows } = await db.query(
+      `${FACULTY_SELECT} WHERE f.account_status = true ORDER BY f.is_external, f.last_name ASC`
+    );
     return rows;
   }
 
@@ -47,15 +69,16 @@ class FacultyModel {
   }
 
   static async create(data, client = db) {
-    const { user_id, last_name, first_name, middle_name, suffix, designation_id, program_id, account_status } = data;
+    const { user_id, last_name, first_name, middle_name, suffix, designation_id, program_id, account_status, is_external = false } = data;
     const { rows } = await client.query(`
       INSERT INTO faculties
-        (user_id, last_name, first_name, middle_name, suffix, designation, program_id, account_status)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        (user_id, last_name, first_name, middle_name, suffix, designation, program_id, account_status, is_external)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING *
-    `, [user_id, last_name, first_name, middle_name ?? null, suffix ?? null, designation_id ?? null, program_id ?? null, account_status]);
+    `, [user_id, last_name, first_name, middle_name ?? null, suffix ?? null, designation_id ?? null, program_id ?? null, account_status, is_external]);
     return rows[0];
   }
+
 
   /**
    * Partial update: only fields that are actually provided are written.
@@ -77,6 +100,7 @@ class FacultyModel {
     if (data.designation_id !== undefined) set('designation', data.designation_id);
     if (data.program_id !== undefined) set('program_id', data.program_id); // <-- Added program_id
     if (typeof data.account_status === 'boolean') set('account_status', data.account_status);
+    if (typeof data.is_external === 'boolean') set('is_external', data.is_external);
 
     sets.push('updated_at = NOW()');
     values.push(userId);
@@ -97,6 +121,17 @@ class FacultyModel {
     const { rows } = await client.query(
       'UPDATE faculties SET account_status = $1, updated_at = NOW() WHERE user_id = $2 RETURNING *',
       [isActive, userId]
+    );
+    return rows[0] || null;
+  }
+
+  /** Archive / restore an external instructor. Staff accounts are never touched here. */
+  static async setExternalActive(facultyId, active, client = db) {
+    const { rows } = await client.query(
+      `UPDATE faculties SET account_status = $1, updated_at = NOW()
+        WHERE faculty_id = $2 AND is_external = true
+        RETURNING *`,
+      [active, facultyId]
     );
     return rows[0] || null;
   }

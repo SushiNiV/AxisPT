@@ -12,7 +12,11 @@ const BCRYPT_ROUNDS = 10;
 const MIN_PASSWORD_LENGTH = 8;
 const TOKEN_TTL = { normal: '2h', remember: '7d' };
 const ALLOWED_EMAIL_DOMAINS = ['fatima.edu.ph', 'student.fatima.edu.ph'];
+
 const ADMIN_ROLE_NAMES = ['SUPERADMIN', 'ADMIN'];
+const EXTERNAL_ROLE_NAME = 'EXTERNAL FACULTY';
+const FACULTY_ROLE_NAME = 'FACULTY';
+
 const INVALID_LOGIN = 'Invalid Username or Password.';
 const RESET_TTL_MIN = 30;
 const RESET_INVALID = 'This reset link is invalid or has expired.';
@@ -70,9 +74,12 @@ const signToken = (payload, remember = false) =>
 const studentToken = (s, remember) =>
   signToken({ id: s.user_id, student_id: s.student_id, role: 'student' }, remember);
 
-const staffToken = (a, role, remember) =>
+const staffToken = (a, role, remember, mustChangePassword = a.changed_pass === false) =>
   signToken(
-    { id: a.user_id, role, designation: a.designation_name, faculty_id: a.faculty_id },
+    {
+      id: a.user_id, role, designation: a.designation_name,
+      faculty_id: a.faculty_id, mustChangePassword,
+    },
     remember
   );
 
@@ -82,11 +89,13 @@ const parseRoles = (roles) => {
   return typeof roles === 'string' ? roles.split(',') : [];
 };
 
-const staffRole = (staff) =>
-  parseRoles(staff.roles).some((r) => ADMIN_ROLE_NAMES.includes(String(r).trim().toUpperCase()))
-    ? 'admin'
-    : 'faculty';
-
+const staffRole = (staff) => {
+  const names = parseRoles(staff.roles).map((r) => String(r).trim().toUpperCase());
+  if (names.some((r) => ADMIN_ROLE_NAMES.includes(r))) return 'admin';
+  if (names.includes(EXTERNAL_ROLE_NAME)) return 'external';
+  if (names.includes(FACULTY_ROLE_NAME)) return 'faculty';
+  throw new HttpError(403, 'Access denied. No staff role assigned.');
+};
 /**
  * THE single place that decides whether a staff account may sign in.
  * (Student rules live in loginWithPassword / loginWithGoogle.)
@@ -164,7 +173,7 @@ async function loginWithPassword({ username, password, rememberMe, birthday }) {
   if (legacy) await upgradeLegacyHash(staff.user_id, password);
   await AuthModel.touchLastLogin(staff.user_id);
 
-  return staffResponse(staff, staffToken(staff, role, remember), role, staff.changed_pass === false);
+  return staffResponse(staff, staffToken(staff, role, false, false), role, false);
 }
 
 // ------------------------------------------------------------- google login

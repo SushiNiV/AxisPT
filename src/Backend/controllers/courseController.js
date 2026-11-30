@@ -12,11 +12,19 @@ const FOREIGN_KEY_VIOLATION = '23503';
 
 const toHttpError = (err) => {
   if (err.code === UNIQUE_VIOLATION) return new HttpError(400, 'Course code already exists.');
-  if (err.code === FOREIGN_KEY_VIOLATION) return new HttpError(400, 'Invalid curriculum or semester in assignments.');
+  if (err.code === FOREIGN_KEY_VIOLATION) return new HttpError(400, 'Invalid curriculum, semester, or prerequisite.');
   return err;
 };
 
 const toUnits = (v) => Number.parseInt(v, 10) || 0;
+
+const parsePrerequisiteIds = (value) => [
+  ...new Set(
+    (Array.isArray(value) ? value : String(value ?? '').split(','))
+      .map((v) => Number.parseInt(v, 10))
+      .filter(Number.isInteger)
+  ),
+];
 
 /** Validate and normalize the body shared by create and update. */
 function parseCourseBody(body = {}) {
@@ -40,7 +48,7 @@ function parseCourseBody(body = {}) {
     lab_units: toUnits(lab_units),
     course_desc: course_desc || null,
     grading_scheme: grading_scheme || null,
-    prerequisites: prerequisites || [],
+    prerequisites: parsePrerequisiteIds(prerequisites),
     assignments: list.map((a) => ({ ...a, curriculum_id: Number(a.curriculum_id) })),
   };
 }
@@ -73,6 +81,7 @@ exports.addCourse = async (req, res) => {
   try {
     course = await withTransaction(async (client) => {
       const created = await CourseModel.create({ ...data, is_active: true }, client);
+      await CourseModel.replacePrerequisites(created.course_id, data.prerequisites, client);
       for (const a of data.assignments) {
         await CourseModel.addToCurriculum(a.curriculum_id, created.course_id, a.year_level, a.semester_id, client);
       }
@@ -116,6 +125,7 @@ exports.updateCourse = async (req, res) => {
     // One transaction: a failure can no longer leave the course without its assignments.
     await withTransaction(async (client) => {
       await CourseModel.update(id, data, client);
+      await CourseModel.replacePrerequisites(id, data.prerequisites, client);
       if (data.assignments.length > 0) await CourseModel.replaceAssignments(id, data.assignments, client);
     });
   } catch (err) {

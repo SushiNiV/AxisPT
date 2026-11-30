@@ -55,6 +55,53 @@ function pick(data, ...aliases) {
   return sent ? null : undefined;
 }
 
+// ---------------------------------------------------------------------------
+// Sanitizers (Model-level gate)
+// ---------------------------------------------------------------------------
+
+const NAME_RE = /^[\p{L}\s.'-]*$/u; // Unicode letters, spaces, dots, apostrophes, hyphens
+const ADDRESS_RE = /^[a-zA-Z0-9\s.,#-]*$/;
+const NUMERIC_RE = /^\d*\.?\d*$/;
+
+const cleanName = (label) => (value) => {
+  if (value === null || value === undefined) return value;
+  const s = String(value);
+  if (!NAME_RE.test(s)) {
+    // Strip invalid characters and collapse multiple spaces
+    return s.replace(/[^\p{L}\s.'-]/gu, '').replace(/\s{2,}/g, ' ');
+  }
+  return s.trim();
+};
+
+const cleanAddress = (label) => (value) => {
+  if (value === null || value === undefined) return value;
+  const s = String(value);
+  if (!ADDRESS_RE.test(s)) {
+    return s.replace(/[^a-zA-Z0-9\s.,#-]/g, '');
+  }
+  return s.trim();
+};
+
+const cleanMobile = (label) => (value) => {
+  if (value === null || value === undefined) return value;
+  return String(value).replace(/\D/g, '').slice(0, 11);
+};
+
+const cleanLandline = (value) => {
+  if (value === null || value === undefined) return value;
+  return String(value).replace(/[^0-9+\-\s()]/g, '');
+};
+
+const cleanNumeric = (label) => (value) => {
+  if (value === null || value === undefined) return value;
+  return String(value).replace(/[^0-9.]/g, '');
+};
+
+const cleanUsername = (value) => {
+  if (value === null || value === undefined) return value;
+  return String(value).replace(/[^a-zA-Z0-9._-]/g, '');
+};
+
 const parseDecimal = (label) => (value) => {
   const n = Number(value);
   if (!Number.isFinite(n)) throw new HttpError(400, `${label} must be a number.`);
@@ -108,46 +155,46 @@ const hasContent = (values) => Object.values(values).some((v) => v !== null && v
 // ---------------------------------------------------------------------------
 
 const PII_FIELDS = [
-  ['first_name', ['first_name', 'firstName'], null, { notNull: true }],
-  ['last_name', ['last_name', 'lastName'], null, { notNull: true }],
-  ['middle_name', ['middle_name', 'middleName']],
-  ['suffix', ['suffix']],
+  ['first_name', ['first_name', 'firstName'], cleanName('First name'), { notNull: true }],
+  ['last_name', ['last_name', 'lastName'], cleanName('Last name'), { notNull: true }],
+  ['middle_name', ['middle_name', 'middleName'], cleanName('Middle name')],
+  ['suffix', ['suffix'], cleanName('Suffix')],
   ['sex', ['sex']],
-  ['birth_place', ['birth_place', 'place_of_birth', 'placeOfBirth']],
+  ['birth_place', ['birth_place', 'place_of_birth', 'placeOfBirth'], cleanName('Place of birth')],
   ['personal_email', ['personal_email', 'email']],
-  ['mobile_no', ['mobile_no', 'phoneNumber']],
-  ['landline', ['landline']],
-  ['religion', ['religion']],
-  ['nationality', ['nationality']],
+  ['mobile_no', ['mobile_no', 'phoneNumber'], cleanMobile('Mobile number')],
+  ['landline', ['landline'], cleanLandline],
+  ['religion', ['religion'], cleanName('Religion')],
+  ['nationality', ['nationality'], cleanName('Nationality')],
   ['civil_status', ['civil_status', 'civilStatus']],
-  ['height', ['height'], parseDecimal('Height')],
-  ['weight', ['weight'], parseDecimal('Weight')],
+  ['height', ['height'], (v) => parseDecimal('Height')(cleanNumeric('Height')(v))],
+  ['weight', ['weight'], (v) => parseDecimal('Weight')(cleanNumeric('Weight')(v))],
   ['language_dialects', ['language_dialect', 'language_dialects', 'language']],
   ['visual_problems', ['visual_problems', 'visualProblems']],
 ];
 
 const ADDRESS_FIELDS = {
   Present: [
-    ['house_no', ['present_houseno', 'perm_house_no', 'permHouseNo', 'house_no']],
-    ['street', ['present_street', 'perm_street', 'permStreet', 'street']],
-    ['barangay', ['present_sbdvsn_brgy', 'perm_barangay', 'permBarangay', 'barangay']],
-    ['city_municipality', ['present_city_mncplty', 'perm_city', 'permCity', 'city_municipality']],
-    ['province', ['perm_province', 'permProvince', 'province']],
+    ['house_no', ['present_houseno', 'perm_house_no', 'permHouseNo', 'house_no'], cleanAddress('House no.')],
+    ['street', ['present_street', 'perm_street', 'permStreet', 'street'], cleanAddress('Street')],
+    ['barangay', ['present_sbdvsn_brgy', 'perm_barangay', 'permBarangay', 'barangay'], cleanAddress('Barangay')],
+    ['city_municipality', ['present_city_mncplty', 'perm_city', 'permCity', 'city_municipality'], cleanAddress('City')],
+    ['province', ['perm_province', 'permProvince', 'province'], cleanAddress('Province')],
   ],
   Provincial: [
-    ['house_no', ['provincial_houseno', 'prov_house_no', 'provHouseNo']],
-    ['street', ['provincial_street', 'prov_street', 'provStreet']],
-    ['barangay', ['provincial_sbdvsn_brgy', 'prov_barangay', 'provBarangay']],
-    ['city_municipality', ['provincial_city_mncplty', 'prov_city', 'provCity']],
-    ['province', ['prov_province', 'provProvince']],
+    ['house_no', ['provincial_houseno', 'prov_house_no', 'provHouseNo'], cleanAddress('House no.')],
+    ['street', ['provincial_street', 'prov_street', 'provStreet'], cleanAddress('Street')],
+    ['barangay', ['provincial_sbdvsn_brgy', 'prov_barangay', 'provBarangay'], cleanAddress('Barangay')],
+    ['city_municipality', ['provincial_city_mncplty', 'prov_city', 'provCity'], cleanAddress('City')],
+    ['province', ['prov_province', 'provProvince'], cleanAddress('Province')],
   ],
 };
 
 const HIGHSCHOOL_FIELDS = [
-  ['highschool_graduated', ['highschool_graduated', 'highschoolGraduated']],
+  ['highschool_graduated', ['highschool_graduated', 'highschoolGraduated'], cleanName('High school')],
   ['pubpriv_hs', ['pub_priv_hs', 'pubprivHS']],
-  ['highschool_address', ['hs_school_address', 'schoolAddress']],
-  ['hs_final_gwa', ['hs_final_gwa', 'hsFinalGWA'], parseDecimal('High school GWA')],
+  ['highschool_address', ['hs_school_address', 'schoolAddress'], cleanAddress('School address')],
+  ['hs_final_gwa', ['hs_final_gwa', 'hsFinalGWA'], (v) => parseDecimal('High school GWA')(cleanNumeric('High school GWA')(v))],
 ];
 
 const FAMILY_FIELDS = [
@@ -195,6 +242,8 @@ const ADDRESS_OUTPUT_KEYS = {
  */
 function readStudentInput(data) {
   const accountStatus = pick(data, 'account_status', 'accountStatus');
+  const studentNumber = pick(data, 'student_number', 'studentNumber');
+  const schoolEmail = pick(data, 'school_email', 'email', 'personal_email');
 
   const members = [];
   for (const { relation, prefix, isGuardian } of FAMILY_MEMBERS) {
@@ -204,19 +253,19 @@ function readStudentInput(data) {
     members.push({
       relation,
       isGuardian,
-      first_name: first,
-      middle_name: pick(data, `${prefix}_middlename`, `${prefix}MiddleName`) ?? null,
-      last_name: pick(data, `${prefix}_lastname`, `${prefix}LastName`) ?? null,
-      suffix: pick(data, `${prefix}_suffix`, `${prefix}Suffix`) ?? null,
+      first_name: cleanName(`${relation} first name`)(first),
+      middle_name: cleanName(`${relation} middle name`)(pick(data, `${prefix}_middlename`, `${prefix}MiddleName`) ?? null),
+      last_name: cleanName(`${relation} last name`)(pick(data, `${prefix}_lastname`, `${prefix}LastName`) ?? null),
+      suffix: cleanName(`${relation} suffix`)(pick(data, `${prefix}_suffix`, `${prefix}Suffix`) ?? null),
       occupation: pick(data, `${prefix}_occupation`, `${prefix}Occupation`) ?? null,
-      contact_no: pick(data, `${prefix}_contact`, `${prefix}Contact`, `${prefix}_contact_no`) ?? null,
+      contact_no: cleanMobile(`${relation} contact`)(pick(data, `${prefix}_contact`, `${prefix}Contact`, `${prefix}_contact_no`) ?? null),
       status: isGuardian ? 'Living' : pick(data, `${prefix}_status`, `${prefix}Status`),
     });
   }
 
   return {
-    studentNumber: pick(data, 'student_number', 'studentNumber'),
-    schoolEmail: pick(data, 'school_email', 'email', 'personal_email'),
+    studentNumber: studentNumber ? cleanUsername(studentNumber) : null,
+    schoolEmail: schoolEmail,
     accountStatus: isBlank(accountStatus) ? undefined : parseBoolean(accountStatus, 'Account status'),
     birthDate: pick(data, 'birth_date', 'birthDate'),
     pii: readFields(data, PII_FIELDS),
@@ -679,6 +728,17 @@ class StudentManageModel {
       [sectionId, yearId, semesterId]
     );
     return rows[0] || null;
+  }
+
+  static async findSectionIdByName(name, programId = null) {
+    const { rows } = await db.query(
+      `SELECT section_id FROM sections
+        WHERE LOWER(section_name) = LOWER($1)
+          AND ($2::int IS NULL OR program_id = $2)
+        LIMIT 1`,
+      [name, programId]
+    );
+    return rows[0]?.section_id ?? null;
   }
 
   /**

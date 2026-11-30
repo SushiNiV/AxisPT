@@ -64,6 +64,7 @@ app.post('/api/auth/login', authLimiter, authController.login);
 app.post('/api/auth/google', authLimiter, authController.googleLogin);
 
 // ---------- App routes ----------
+app.use('/api/portal', adminRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/student', studentRoutes);
 app.use('/api/notifications', notificationRoutes);

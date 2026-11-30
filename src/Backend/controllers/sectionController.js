@@ -125,6 +125,12 @@ async function changeActive(req, res, { active, action, message }) {
   res.json({ success: true, message });
 }
 
+const parseIdList = (value) =>
+  [...new Set((Array.isArray(value) ? value : []).map(Number).filter(Number.isInteger))];
+
+const displayName = (f) =>
+  `${f.last_name}, ${f.first_name}${f.middle_name ? ` ${f.middle_name.charAt(0)}.` : ''}`;
+
 // ---------------------------------------------------------------------------
 // Handlers: reading
 // ---------------------------------------------------------------------------
@@ -181,13 +187,18 @@ exports.addSectionAssignment = async (req, res) => {
       throw new HttpError(400, 'Academic year, semester, and year level are required.');
     }
 
+    const adviserId = parseAdviserId(body.adviser_id);
+    if (adviserId == null) {
+      throw new HttpError(400, 'An adviser is required.');
+    }
+
     assignment = await SectionModel.createAssignment(
       {
         section_id: sectionId,
         year_id: parseId(yearId),
         semester_id: parseId(semesterId),
         year_level: parseYearLevel(yearLevel),
-        adviser_id: parseAdviserId(body.adviser_id),
+        adviser_id: adviserId,
         is_active: body.is_active === undefined ? undefined : parseActive(body.is_active),
       },
       client
@@ -218,7 +229,10 @@ exports.updateSectionAssignment = async (req, res) => {
   if (body.year_id !== undefined) changes.year_id = parseId(body.year_id);
   if (body.semester_id !== undefined) changes.semester_id = parseId(body.semester_id);
   if (body.year_level !== undefined) changes.year_level = parseYearLevel(body.year_level);
-  if (body.adviser_id !== undefined) changes.adviser_id = parseAdviserId(body.adviser_id);
+   if (body.adviser_id !== undefined) {
+    changes.adviser_id = parseAdviserId(body.adviser_id);
+    if (changes.adviser_id == null) throw new HttpError(400, 'A section must have an adviser.');
+  }
   if (body.is_active !== undefined) changes.is_active = parseActive(body.is_active);
 
   let before;
@@ -255,3 +269,72 @@ exports.restoreSectionAssignment = (req, res) =>
     action: 'SECTION_RESTORED',
     message: 'Section restored successfully.',
   });
+
+/** GET /section-assignments/:assignment_id/faculty  Instructors per course, split by lecture and laboratory. */
+exports.getAssignmentFaculty = async (req, res) => {
+  const assignmentId = parseId(req.params.assignment_id);
+  if (!(await SectionModel.getById(assignmentId))) {
+    throw new HttpError(404, 'Section assignment not found.');
+  }
+
+  const byCourse = new Map();
+  for (const r of await SectionModel.getFacultyAssignments(assignmentId)) {
+    if (!byCourse.has(r.course_id)) {
+      byCourse.set(r.course_id, {
+        courseId: r.course_id, courseCode: r.course_code, courseName: r.course_name,
+        lecture: [], laboratory: [],
+      });
+    }
+    byCourse.get(r.course_id)[r.role].push({
+      facultyId: r.faculty_id, name: displayName(r), isExternal: r.is_external,
+    });
+  }
+  res.json({ success: true, data: [...byCourse.values()] });
+};
+
+/** PUT /section-assignments/:assignment_id/courses/:courseId/faculty  Body: { lecture: [ids], laboratory: [ids] } */
+exports.setCourseFaculty = async (req, res) => {
+  const assignmentId = parseId(req.params.assignment_id);
+  const courseId = parseId(req.params.courseId);
+  const lecture = parseIdList(req.body?.lecture);
+  const laboratory = parseIdList(req.body?.laboratory);
+
+  if (!(await SectionModel.getById(assignmentId))) {
+    throw new HttpError(404, 'Section assignment not found.');
+  }
+  const course = await SectionModel.getCourseUnits(courseId);
+  if (!course || course.is_archived) throw new HttpError(404, 'Course not found.');
+  if (laboratory.length > 0 && !(Number(course.lab_units) > 0)) {
+    throw new HttpError(400, 'This course has no laboratory component.');
+  }
+
+  const wanted = [...new Set([...lecture, ...laboratory])];
+  const found = await SectionModel.findActiveFacultyIds(wanted);
+  if (found.length !== wanted.length) {
+    throw new HttpError(400, 'One or more selected instructors do not exist or are inactive.');
+  }
+
+  const before = (await SectionModel.getFacultyAssignments(assignmentId))
+    .filter((r) => r.course_id === courseId)
+    .map((r) => ({ faculty_id: r.faculty_id, role: r.role }));
+
+  await withTransaction((client) =>
+    SectionModel.replaceCourseFaculty(assignmentId, courseId, { lecture, laboratory }, client)
+  );
+
+  await audit(req, {
+    tableName: 'section_course_faculty',
+    recordId: assignmentId,
+    action: 'SECTION_COURSE_FACULTY_SET',
+    oldValues: { course_id: courseId, instructors: before },
+    newValues: { course_id: courseId, lecture, laboratory },
+  });
+
+  res.json({ success: true, message: 'Instructors updated.' });
+};
+
+exports.getMyAssignedSections = async (req, res) => {
+  const facultyId = req.user.faculty_id;
+  if (!facultyId) throw new HttpError(403, 'No instructor record is linked to this account.');
+  res.json({ success: true, data: await SectionModel.getByInstructor(facultyId) });
+};

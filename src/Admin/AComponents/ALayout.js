@@ -7,13 +7,13 @@ import cptLogo from '../../assets/cpt-logo.png';
 const stored = (key) => sessionStorage.getItem(key) || localStorage.getItem(key);
 
 const NAV = [
-  { to: '/admin/dashboard', label: 'Dashboard', icon: BiGridAlt },
-  { to: '/admin/student-management/masterlist', match: '/admin/student-management', label: 'Student Management', icon: BiUser },
-  { to: '/admin/academics/programs&sections', match: '/admin/academics', label: 'Program Management', icon: BiBookAlt },
-  { to: '/admin/documents/student-form', match: '/admin/documents', label: 'Documents', icon: BiFile },
-  { to: '/admin/access-control', label: 'Access Control', icon: BiShieldQuarter, adminOnly: true },
-  { to: '/admin/history', label: 'History', icon: BiHistory, adminOnly: true },
-  { to: '/admin/archive', label: 'Archive', icon: BiArchive },
+  { to: '/portal/dashboard', label: 'Dashboard', icon: BiGridAlt },
+  { to: '/portal/student-management/masterlist', match: '/portal/student-management', label: 'Student Management', icon: BiUser },
+  { to: '/portal/academics/programs&sections', match: '/portal/academics', label: 'Program Management', icon: BiBookAlt },
+  { to: '/portal/documents/student-form', match: '/portal/documents', label: 'Documents', icon: BiFile },
+  { to: '/portal/access-control', label: 'Access Control', icon: BiShieldQuarter, adminOnly: true },
+  { to: '/portal/history', label: 'History', icon: BiHistory, adminOnly: true },
+  { to: '/portal/archive', label: 'Archive', icon: BiArchive },
 ];
 
 const EXTRA_TITLES = [{ match: '/settings', title: 'Settings' }];
@@ -42,7 +42,7 @@ function ALayout() {
       logo={cptLogo}
       subtitle="Our Lady of Fatima University · College of Physical Therapy"
       user={user}
-      logoutTo="/admin/signin"
+      logoutTo="/signin"
       assistant={<AssistantWidget />}
     />
   );

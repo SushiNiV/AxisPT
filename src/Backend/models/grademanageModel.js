@@ -144,9 +144,8 @@ class GradeManageModel {
   }
 
   /**
-   * For each course, whether the student has passed all of its prerequisites.
-   * `courses.prerequisites` is a comma-separated list of course ids; tokens that
-   * are not numeric are ignored.
+   * For each course, whether the student has passed all of its prerequisites
+   * (read from the course_prerequisites table).
    *
    * @param {number} studentId
    * @param {number[]} courseIds
@@ -156,54 +155,38 @@ class GradeManageModel {
   static async checkPrerequisiteEligibility(studentId, courseIds) {
     if (!courseIds || courseIds.length === 0) return new Map();
 
-    const { rows: courses } = await db.query(
-      `SELECT course_id, prerequisites
-         FROM courses
-        WHERE course_id = ANY($1::int[])`,
+    const { rows: links } = await db.query(
+      `SELECT cp.course_id, cp.prerequisite_course_id, p.course_code
+         FROM course_prerequisites cp
+         JOIN courses p ON p.course_id = cp.prerequisite_course_id
+        WHERE cp.course_id = ANY($1::int[])`,
       [courseIds]
     );
 
-    const prerequisiteTokens = (course) =>
-      (course.prerequisites || '')
-        .split(',')
-        .map((token) => token.trim())
-        .filter((token) => /^\d+$/.test(token));
-
-    const prereqIds = new Set();
-    for (const course of courses) {
-      for (const token of prerequisiteTokens(course)) prereqIds.add(Number(token));
+    const prereqsByCourse = new Map();
+    const codeById = new Map();
+    for (const l of links) {
+      if (!prereqsByCourse.has(l.course_id)) prereqsByCourse.set(l.course_id, []);
+      prereqsByCourse.get(l.course_id).push(l.prerequisite_course_id);
+      codeById.set(l.prerequisite_course_id, l.course_code);
     }
 
     const passed = new Set();
-    const codeById = new Map();
-    if (prereqIds.size > 0) {
-      const ids = [...prereqIds];
-
+    if (codeById.size > 0) {
       const { rows: grades } = await db.query(
         `SELECT DISTINCT ON (course_id) course_id, remarks
            FROM grades
           WHERE student_id = $1 AND course_id = ANY($2::int[]) AND archived_at IS NULL
           ORDER BY course_id, year_level DESC, semester_id DESC`,
-        [studentId, ids]
+        [studentId, [...codeById.keys()]]
       );
-      for (const grade of grades) {
-        if (grade.remarks === 'P') passed.add(grade.course_id);
-      }
-
-      const { rows: codes } = await db.query(
-        'SELECT course_id, course_code FROM courses WHERE course_id = ANY($1::int[])',
-        [ids]
-      );
-      for (const row of codes) codeById.set(row.course_id, row.course_code);
+      for (const g of grades) if (g.remarks === 'P') passed.add(g.course_id);
     }
 
     const result = new Map();
-    for (const course of courses) {
-      const missingIds = prerequisiteTokens(course)
-        .map(Number)
-        .filter((id) => !passed.has(id));
-
-      result.set(course.course_id, {
+    for (const courseId of courseIds) {
+      const missingIds = (prereqsByCourse.get(courseId) || []).filter((id) => !passed.has(id));
+      result.set(courseId, {
         eligible: missingIds.length === 0,
         missing: missingIds.map((id) => codeById.get(id) || `#${id}`),
         missingIds,
@@ -414,6 +397,25 @@ class GradeManageModel {
       gradeScale: GradingEngine.getGradeScale(),
       years,
     };
+  }
+
+  /** Current grade state per course in one semester, for audit before/after comparison. */
+  static async getGradeSnapshots(studentId, semesterId, courseIds, client = db) {
+    const { rows } = await client.query(
+      `SELECT g.grade_id, g.course_id, g.year_level, g.semester_id,
+              g.final_grade, g.remarks,
+              g.prelim_raw, g.prelim_transmuted, g.midterm_raw, g.midterm_transmuted,
+              g.final_raw, g.final_transmuted,
+              COALESCE((SELECT json_object_agg(gc.term::text || ':' || gc.component_name, gc.score
+                                               ORDER BY gc.term::text, gc.component_name)
+                          FROM grade_components gc WHERE gc.grade_id = g.grade_id), '{}'::json) AS components
+         FROM grades g
+        WHERE g.student_id = $1 AND g.semester_id = $2
+          AND g.course_id = ANY($3::int[]) AND g.archived_at IS NULL
+        ORDER BY g.course_id, g.year_level`,
+      [studentId, semesterId, courseIds]
+    );
+    return rows;
   }
 
   /**

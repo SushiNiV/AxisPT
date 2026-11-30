@@ -16,6 +16,10 @@ const UNIQUE_VIOLATION = '23505';
 const toHttpError = (err) =>
   err.code === UNIQUE_VIOLATION ? new HttpError(400, 'Username or email already exists.') : err;
 
+const EXTERNAL_ROLE_NAME = 'EXTERNAL FACULTY';
+const isExternalRole = async (roleId, client) =>
+  String((await UserModel.getRoleName(roleId, client)) ?? '').toUpperCase() === EXTERNAL_ROLE_NAME;
+
 const snapshot = (f) =>
   f && {
     user_id: f.user_id,
@@ -24,6 +28,8 @@ const snapshot = (f) =>
     designation_id: f.designation_id ?? f.designation,
     is_active: f.is_active ?? f.account_status,
   };
+
+
 
 // undefined => "not provided" (leave unchanged); null/'' => clear it.
 async function resolveDesignationId({ designation_id, new_designation_name }, client) {
@@ -35,9 +41,11 @@ async function resolveDesignationId({ designation_id, new_designation_name }, cl
 
 // ------------------------------------------------------------------- reads
 exports.list = async (req, res) => {
-  // Deactivated staff are only visible to admins (this route is also open to faculty).
-  const includeInactive = req.query.includeInactive === 'true' && req.user.role === 'admin';
-  res.json({ success: true, data: await FacultyModel.getAll(includeInactive) });
+  const isAdmin = req.user.role === 'admin';
+  const includeInactive = req.query.includeInactive === 'true' && isAdmin;
+  const type = isAdmin ? req.query.type : undefined;
+  const external = type === 'all' ? null : type === 'external';
+  res.json({ success: true, data: await FacultyModel.getAll(includeInactive, { external }) });
 };
 
 exports.getById = async (req, res) => {
@@ -73,14 +81,15 @@ exports.create = async (req, res) => {
   try {
     faculty = await withTransaction(async (client) => {
       const userId = await UserModel.createAccount({ username, passwordHash, email, isActive: active }, client);
-      await UserModel.setRole(userId, role_id, client);
+      const external = await isExternalRole(role_id, client);
       const designationId = await resolveDesignationId({ designation_id, new_designation_name }, client);
       return FacultyModel.create({
         user_id: userId, last_name, first_name,
         middle_name: middle_name || null, suffix: suffix || null,
         designation_id: designationId ?? null,
-        program_id: program_id || null,
+        program_id: external ? null : (program_id || null),
         account_status: active,
+        is_external: external,
       }, client);
     });
   } catch (err) {
@@ -111,12 +120,17 @@ exports.update = async (req, res) => {
   try {
     updated = await withTransaction(async (client) => {
       await UserModel.updateAccount(userId, { username, email, isActive: is_active }, client);
-      if (role_id) await UserModel.setRole(userId, role_id, client);
+      let external;
+      if (role_id) {
+        await UserModel.setRole(userId, role_id, client);
+        external = await isExternalRole(role_id, client);
+      }
       const designationId = await resolveDesignationId({ designation_id, new_designation_name }, client);
       return FacultyModel.updateByUserId(userId, {
         last_name, first_name, middle_name, suffix,
         designation_id: designationId,
-        program_id: program_id === '' ? null : program_id,
+        program_id: external ? null : (program_id === '' ? null : program_id),
+        is_external: external,
         account_status: typeof is_active === 'boolean' ? is_active : undefined,
       }, client);
     });
@@ -167,4 +181,8 @@ exports.restore = async (req, res) => {
   });
 
   res.json({ success: true, message: 'User restored successfully.' });
+};
+
+exports.listAssignable = async (req, res) => {
+  res.json({ success: true, data: await FacultyModel.getAssignable() });
 };

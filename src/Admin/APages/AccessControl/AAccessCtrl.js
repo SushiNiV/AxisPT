@@ -5,9 +5,9 @@ import '../../../GlobalStyle/Global.css';
 
 function AAccessCtrl() {
   const accessCtrlTabs = [
-    { label: 'Manage People', path: '/admin/access-control/manage-people' },
-    { label: 'Academic Year', path: '/admin/access-control/academic-year' },
-    { label: 'Curriculum', path: '/admin/access-control/curricula' },
+    { label: 'Manage People', path: '/portal/access-control/manage-people' },
+    { label: 'Academic Year', path: '/portal/access-control/academic-year' },
+    { label: 'Curriculum', path: '/portal/access-control/curricula' },
   ];
   
   return (

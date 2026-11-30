@@ -5,7 +5,7 @@ import '../../../GlobalStyle/Global.css';
 
 function AStudentManage() {
   const studentTabs = [
-    { label: 'Masterlist', path: '/admin/student-management/masterlist' },
+    { label: 'Masterlist', path: '/portal/student-management/masterlist' },
   ];
   return (
     <div className="InnerContainer">

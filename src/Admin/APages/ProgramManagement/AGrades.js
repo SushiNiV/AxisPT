@@ -5,8 +5,8 @@ import '../../../GlobalStyle/Global.css';
 
 function AGrades() {
   const gradesTabs = [
-    { label: 'Programs & Sections', path: '/admin/academics/programs&sections' },
-    { label: 'Courses', path: '/admin/academics/courses' }
+    { label: 'Programs & Sections', path: '/portal/academics/programs&sections' },
+    { label: 'Courses', path: '/portal/academics/courses' }
   ];
   return (
     <div className="InnerContainer">

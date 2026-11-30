@@ -43,7 +43,7 @@ function ASideBar({ isMobile, mobileNavOpen, closeNav }) {
     document.body.classList.remove('dark');
     sessionStorage.clear();
     localStorage.clear();
-    navigate('/admin/signin');
+    navigate('/portal/signin');
   };
 
   const touchStartX = useRef(null);
@@ -82,41 +82,41 @@ function ASideBar({ isMobile, mobileNavOpen, closeNav }) {
           </div>
 
           <nav className='NavContainer' onClick={closeNav}>
-            <NavLink to="/admin/dashboard" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
+            <NavLink to="/portal/dashboard" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
               <BiGridAlt className="linkIcon" /> {!isCollapsed && <span>Dashboard</span>}
             </NavLink>
             
             <NavLink 
-              to="/admin/student-management/masterlist" 
-              className={() => `navLink ${location.pathname.includes('/admin/student-management') ? 'activeLink' : ''}`}
+              to="/portal/student-management/masterlist" 
+              className={() => `navLink ${location.pathname.includes('/portal/student-management') ? 'activeLink' : ''}`}
             >
               <BiUser className="linkIcon" /> {!isCollapsed && <span>Student Management</span>}
             </NavLink>
             
             <NavLink
-              to="/admin/academics/programs&sections"
-              className={() => `navLink ${location.pathname.includes('/admin/academics') ? 'activeLink' : ''}`}
+              to="/portal/academics/programs&sections"
+              className={() => `navLink ${location.pathname.includes('/portal/academics') ? 'activeLink' : ''}`}
             >
               <BiBookAlt className="linkIcon" /> {!isCollapsed && <span>Program Management</span>}
             </NavLink>
 
-            <NavLink to="/admin/documents/student-form" className={() => `navLink ${location.pathname.includes('/admin/documents') ? 'activeLink' : ''}`}>
+            <NavLink to="/portal/documents/student-form" className={() => `navLink ${location.pathname.includes('/portal/documents') ? 'activeLink' : ''}`}>
               <BiFile className="linkIcon" /> {!isCollapsed && <span>Documents</span>}
             </NavLink>
 
             {isAdmin && (
-              <NavLink to="/admin/access-control" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
+              <NavLink to="/portal/access-control" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
                 <BiBell className="linkIcon" /> {!isCollapsed && <span>Access Control</span>}
               </NavLink>
             )}
 
             {isAdmin && (
-              <NavLink to="/admin/history" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
+              <NavLink to="/portal/history" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
                 <BiHistory className="linkIcon" /> {!isCollapsed && <span>History</span>}
               </NavLink>
             )}
 
-            <NavLink to="/admin/archive" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
+            <NavLink to="/portal/archive" className={({ isActive }) => `navLink ${isActive ? 'activeLink' : ''}`}>
               <BiArchive className="linkIcon" /> {!isCollapsed && <span>Archive</span>}
             </NavLink>
           </nav>

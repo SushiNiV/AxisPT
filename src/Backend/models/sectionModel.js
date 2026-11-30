@@ -68,18 +68,22 @@ class SectionModel {
       `SELECT
          s.section_id, s.section_name, s.program_id,
          sa.assignment_id, sa.year_level, sa.semester_id, sem.semester_label,
-         sa.is_active,
+         sa.is_active, sa.adviser_id,
+         CASE WHEN adv.faculty_id IS NULL THEN NULL
+              ELSE adv.last_name || ', ' || adv.first_name END AS adviser_name,
          ay.year_id, ay.year_label,
          COUNT(DISTINCT se.student_id)::int AS student_count
        FROM sections s
        INNER JOIN section_assignments sa ON s.section_id = sa.section_id
        INNER JOIN semester sem ON sa.semester_id = sem.semester_id
        INNER JOIN academic_year ay ON sa.year_id = ay.year_id
+       LEFT JOIN faculties adv ON adv.faculty_id = sa.adviser_id
        LEFT JOIN student_education se ON sa.assignment_id = se.assignment_id
        WHERE ${conditions.join(' AND ')}
        GROUP BY
          s.section_id, s.section_name, s.program_id,
-         sa.assignment_id, sa.year_level, sa.semester_id, sa.is_active,
+         sa.assignment_id, sa.year_level, sa.semester_id, sa.is_active, sa.adviser_id,
+         adv.faculty_id, adv.last_name, adv.first_name,
          sem.semester_label, ay.year_id, ay.year_label
        ORDER BY ay.year_label DESC, sa.year_level ASC, sa.semester_id ASC, s.section_name ASC`,
       params
@@ -148,6 +152,56 @@ class SectionModel {
       [sectionId]
     );
     return rows[0] ?? null;
+  }
+
+  /** Instructors assigned to each course of one section assignment. */
+  static async getFacultyAssignments(assignmentId, client = db) {
+    const { rows } = await client.query(
+      `SELECT scf.course_id, c.course_code, c.course_name, scf.role,
+              f.faculty_id, f.last_name, f.first_name, f.middle_name, f.suffix, f.is_external
+         FROM section_course_faculty scf
+         JOIN courses c ON c.course_id = scf.course_id
+         JOIN faculties f ON f.faculty_id = scf.faculty_id
+        WHERE scf.assignment_id = $1
+        ORDER BY c.course_code, scf.role, f.last_name`,
+      [assignmentId]
+    );
+    return rows;
+  }
+
+  static async getCourseUnits(courseId, client = db) {
+    const { rows } = await client.query(
+      'SELECT course_id, lab_units, is_archived FROM courses WHERE course_id = $1',
+      [courseId]
+    );
+    return rows[0] ?? null;
+  }
+
+  static async findActiveFacultyIds(facultyIds, client = db) {
+    if (facultyIds.length === 0) return [];
+    const { rows } = await client.query(
+      'SELECT faculty_id FROM faculties WHERE faculty_id = ANY($1::int[]) AND account_status = true',
+      [facultyIds]
+    );
+    return rows.map((r) => r.faculty_id);
+  }
+
+  /**
+   * Grade slots an instructor may edit for one student right now: courses they teach
+   * in a current-term section the student is enrolled in.
+   */
+  static async getInstructorSlots(facultyId, studentId, client = db) {
+    const { rows } = await client.query(
+      `SELECT scf.course_id, sa.year_level, sa.semester_id
+         FROM section_course_faculty scf
+         JOIN section_assignments sa ON sa.assignment_id = scf.assignment_id AND sa.is_active = true
+         JOIN academic_year ay ON ay.year_id = sa.year_id AND ay.is_active = true
+                              AND sa.semester_id = ay.current_sem
+         JOIN student_education se ON se.assignment_id = sa.assignment_id AND se.student_id = $2
+        WHERE scf.faculty_id = $1`,
+      [facultyId, studentId]
+    );
+    return rows;
   }
 
   // -------------------------------------------------------------------------
@@ -239,6 +293,59 @@ class SectionModel {
       [active, assignmentId]
     );
     return rows[0] ?? null;
+  }
+  /** Make the instructors of one course in one section exactly `lecture` and `laboratory`. */
+  static async replaceCourseFaculty(assignmentId, courseId, { lecture = [], laboratory = [] }, client = db) {
+    await client.query(
+      'DELETE FROM section_course_faculty WHERE assignment_id = $1 AND course_id = $2',
+      [assignmentId, courseId]
+    );
+    for (const [role, ids] of [['lecture', lecture], ['laboratory', laboratory]]) {
+      if (ids.length === 0) continue;
+      await client.query(
+        `INSERT INTO section_course_faculty (assignment_id, course_id, faculty_id, role)
+         SELECT $1, $2, UNNEST($3::int[]), $4::course_role`,
+        [assignmentId, courseId, ids, role]
+      );
+    }
+  }
+
+    /** Current-term sections an instructor teaches in: only their courses, with co-instructors and the adviser. */
+  static async getByInstructor(facultyId, client = db) {
+    const { rows } = await client.query(
+      `SELECT s.section_id, s.section_name,
+              p.program_id, p.program_abbr, p.program_name,
+              sa.assignment_id, sa.year_level, sem.semester_label, ay.year_label,
+              CASE WHEN adv.faculty_id IS NULL THEN NULL
+                   ELSE adv.last_name || ', ' || adv.first_name END AS adviser_name,
+              (SELECT COUNT(DISTINCT se.student_id)::int FROM student_education se
+                WHERE se.assignment_id = sa.assignment_id) AS student_count,
+              (SELECT json_agg(json_build_object(
+                        'course_id', c2.course_id, 'course_code', c2.course_code,
+                        'course_name', c2.course_name, 'role', scf2.role,
+                        'instructor', f2.last_name || ', ' || f2.first_name,
+                        'mine', scf2.faculty_id = $1)
+                      ORDER BY c2.course_code, scf2.role, f2.last_name)
+                 FROM section_course_faculty scf2
+                 JOIN courses c2 ON c2.course_id = scf2.course_id
+                 JOIN faculties f2 ON f2.faculty_id = scf2.faculty_id
+                WHERE scf2.assignment_id = sa.assignment_id
+                  AND scf2.course_id IN (SELECT scf3.course_id FROM section_course_faculty scf3
+                                          WHERE scf3.assignment_id = sa.assignment_id
+                                            AND scf3.faculty_id = $1)) AS courses
+         FROM section_assignments sa
+         JOIN sections s ON s.section_id = sa.section_id
+         JOIN programs p ON p.program_id = s.program_id
+         JOIN semester sem ON sem.semester_id = sa.semester_id
+         JOIN academic_year ay ON ay.year_id = sa.year_id
+         LEFT JOIN faculties adv ON adv.faculty_id = sa.adviser_id
+        WHERE sa.is_active = true AND ay.is_active = true AND sa.semester_id = ay.current_sem
+          AND EXISTS (SELECT 1 FROM section_course_faculty scf
+                       WHERE scf.assignment_id = sa.assignment_id AND scf.faculty_id = $1)
+        ORDER BY p.program_abbr, sa.year_level, s.section_name`,
+      [facultyId]
+    );
+    return rows;
   }
 }
 

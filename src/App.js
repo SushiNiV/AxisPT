@@ -1,10 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import {
+  BrowserRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+  useNavigate,
+  useParams,
+  useLocation,
+} from 'react-router-dom';
 import './utils/api';
 import SessionExpired from './Components/SessionExpire';
 
 import ChangePass from './Components/shell/Profile/ChangePass';
+
 import ADashboard from './Admin/APages/Dashboard/ADashboard';
+import EDashboard from './Admin/APages/Dashboard/EDashboard';
 
 import AStudentManage from './Admin/APages/StudentManagement/AStudentManage';
 import Masterlist from './Admin/APages/StudentManagement/Masterlist';
@@ -39,7 +49,9 @@ import SAcademics from './Student/SPages/SAcademics';
 import SProfile from './Student/SPages/SProfile';
 
 
-const ADMIN_AND_FACULTY = ['admin', 'faculty'];
+// Roles that use the shared staff shell (admin, internal faculty, external faculty).
+// The name is kept so the routes below don't change.
+const ADMIN_AND_FACULTY = ['admin', 'faculty', 'external'];
 const ADMIN_ONLY = ['admin'];
 const STUDENT_ONLY = ['student'];
 
@@ -49,7 +61,7 @@ function PublicOnlyRoute({ children }) {
   if (token) {
     const role = sessionStorage.getItem('role') || localStorage.getItem('role');
     if (role === 'student') return <Navigate to="/student/dashboard" replace />;
-    return <Navigate to="/admin/dashboard" replace />;
+    return <Navigate to="/portal/dashboard" replace />;
   }
   return children;
 }
@@ -57,10 +69,10 @@ function PublicOnlyRoute({ children }) {
 function RootRedirect() {
   const token = sessionStorage.getItem('token') || localStorage.getItem('token');
   const role = sessionStorage.getItem('role') || localStorage.getItem('role');
-  
+
   if (!token) return <Navigate to="/signin" replace />;
   if (role === 'student') return <Navigate to="/student/dashboard" replace />;
-  return <Navigate to="/admin/dashboard" replace />;
+  return <Navigate to="/portal/dashboard" replace />;
 }
 
 function AppContent() {
@@ -86,6 +98,10 @@ function AppContent() {
     };
   }, []);
 
+  function DashboardRoute() {
+  const role = sessionStorage.getItem('role') || localStorage.getItem('role');
+  return role === 'external' ? <EDashboard /> : <ADashboard />;
+}
   return (
     <>
       {showSessionExpired && (
@@ -123,19 +139,19 @@ function AppContent() {
 
         {/* AUTHENTICATED AREA */}
         <Route element={<ProtectedRoute />}>
-          
+
           <Route path="/change-password" element={<ChangePass />} />
 
-          {/* --- ADMIN & FACULTY SHELL --- */}
+          {/* --- STAFF SHELL (admin, faculty, external) --- */}
           <Route element={<ProtectedRoute allowedRoles={ADMIN_AND_FACULTY} />}>
             <Route element={<ALayout />}>
 
-              {/* Dashboard — both roles */}
-              <Route path="/admin/dashboard" element={<ADashboard />} />
+              {/* Dashboard */}
+              <Route path="/portal/dashboard" element={<DashboardRoute />} />
 
-              {/* Student Management — both roles */}
+              {/* Student Management */}
               <Route
-                path="/admin/student-management"
+                path="/portal/student-management"
                 element={<ProtectedRoute allowedRoles={ADMIN_AND_FACULTY} />}
               >
                 <Route element={<AStudentManage />}>
@@ -144,9 +160,9 @@ function AppContent() {
                 </Route>
               </Route>
 
-              {/* Academics — both roles */}
+              {/* Academics */}
               <Route
-                path="/admin/academics"
+                path="/portal/academics"
                 element={<ProtectedRoute allowedRoles={ADMIN_AND_FACULTY} />}
               >
                 <Route element={<AAcademics />}>
@@ -156,9 +172,9 @@ function AppContent() {
                 </Route>
               </Route>
 
-              {/* Documents — both roles */}
+              {/* Documents */}
               <Route
-                path="/admin/documents"
+                path="/portal/documents"
                 element={<ProtectedRoute allowedRoles={ADMIN_AND_FACULTY} />}
               >
                 <Route element={<ADocuments />}>
@@ -170,7 +186,7 @@ function AppContent() {
 
               {/* Access Control — admin only */}
               <Route
-                path="/admin/access-control"
+                path="/portal/access-control"
                 element={<ProtectedRoute allowedRoles={ADMIN_ONLY} />}
               >
                 <Route element={<AAccessCtrl />}>
@@ -183,15 +199,15 @@ function AppContent() {
 
               {/* History — admin only */}
               <Route
-                path="/admin/history"
+                path="/portal/history"
                 element={<ProtectedRoute allowedRoles={ADMIN_ONLY} />}
               >
                 <Route index element={<AHistory />} />
               </Route>
 
-              {/* Archive — admin & faculty */}
+              {/* Archive */}
               <Route
-                path="/admin/archive"
+                path="/portal/archive"
                 element={<ProtectedRoute allowedRoles={ADMIN_AND_FACULTY} />}
               >
                 {/* Unified Archive Page */}
@@ -211,6 +227,7 @@ function AppContent() {
           </Route>
 
         </Route>
+
       </Routes>
     </>
   );

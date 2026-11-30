@@ -120,7 +120,7 @@ function SignInForm() {
           if (data.role === 'student') {
             navigate('/student/dashboard');
           } else {
-            navigate('/admin/dashboard');
+            navigate('/portal/dashboard');
           }
         } else {
           setError(data.message);
@@ -164,7 +164,7 @@ function SignInForm() {
         } else if (data.role?.toLowerCase() === 'student') {
           navigate('/student/dashboard');
         } else {
-          navigate('/admin/dashboard');
+          navigate('/portal/dashboard');
         }
         return;
       }

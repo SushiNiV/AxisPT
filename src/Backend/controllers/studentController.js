@@ -14,6 +14,7 @@
 
 const StudentManageModel = require('../models/studentmanageModel');
 const GradeManageModel = require('../models/grademanageModel');
+const DocumentModel = require('../models/documentModel');
 const HttpError = require('../../utils/httpError');
 const { parseId } = require('../../utils/request');
 const { audit } = require('../../utils/audit');
@@ -155,6 +156,47 @@ exports.updateStudent = async (req, res) => {
     targetUserId: userId,
     oldValues: null,
     newValues: { student_id: studentId, fields: Object.keys(body) },
+  });
+
+  res.status(200).json({ success: true, message: 'Student record updated successfully.' });
+};
+
+/**
+ * PUT /student-form/:id  Saves edits made in the printable student form.
+ * Only the fields the admin actually changed are written.
+ */
+exports.updateStudentFromForm = async (req, res) => {
+  const studentId = parseId(req.params.id);
+  const existing = await StudentManageModel.getById(studentId);
+  if (!existing) throw new HttpError(404, 'Student record not found.');
+
+  const input = DocumentModel.toStudentInput(existing, req.body ?? {});
+
+  if (input.section_name !== undefined) {
+    const name = input.section_name;
+    delete input.section_name;
+    if (!name) {
+      input.section_id = ''; // blank clears the section
+    } else {
+      const sectionId = await StudentManageModel.findSectionIdByName(name, existing.program_id);
+      if (!sectionId) throw new HttpError(400, `Section "${name}" was not found for this program.`);
+      input.section_id = sectionId;
+    }
+  }
+
+  if (Object.keys(input).length === 0) {
+    return res.status(200).json({ success: true, message: 'No changes to save.' });
+  }
+
+  const { userId } = await StudentManageModel.update(studentId, input).catch(translateDbError);
+
+  await audit(req, {
+    tableName: 'students',
+    recordId: studentId,
+    action: 'STUDENT_UPDATED',
+    targetUserId: userId,
+    oldValues: null,
+    newValues: { student_id: studentId, fields: Object.keys(input), source: 'student_form' },
   });
 
   res.status(200).json({ success: true, message: 'Student record updated successfully.' });

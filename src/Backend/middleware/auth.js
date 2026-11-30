@@ -17,9 +17,10 @@ const verifyToken = (req, res, next) => {
   if (!token) return deny(res, 401, 'Access denied. No token provided.');
 
   try {
-    // Pin the algorithm so a token can't pick a different one.
-    // jsonwebtoken signs with HS256 by default, so this matches existing tokens.
     req.user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (req.user.mustChangePassword && req.path !== '/change-password') {
+      return deny(res, 403, 'You must change your temporary password first.');
+    }
     next();
   } catch (err) {
     return deny(res, 403, 'Invalid or expired token.');

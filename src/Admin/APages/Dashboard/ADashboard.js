@@ -15,10 +15,10 @@ import BottomSheet from '../../../Components/ui/Bottomsheet';
 
 // Inside Dashboard.js
 const ROUTES = {
-  students: '/admin/student-management/masterlist',
-  academicsPrograms: '/admin/academics/programs&sections?tab=programs',
-  academicsSections: '/admin/academics/programs&sections?tab=sections',
-  academicsCourses: '/admin/academics/courses',
+  students: '/portal/student-management/masterlist',
+  academicsPrograms: '/portal/academics/programs&sections?tab=programs',
+  academicsSections: '/portal/academics/programs&sections?tab=sections',
+  academicsCourses: '/portal/academics/courses',
 };
 
 function Dashboard() {
@@ -110,7 +110,7 @@ function Dashboard() {
 
           {/* MOBILE: 2-up grid on mobile, 4-up on lg */}
 
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <StatCard featured label="Active students" value={totals.active_students} hint={`${totals.total_students} total enrolled`} to={ROUTES.students} />
             
             <StatCard label="Programs" value={totals.active_programs} hint="Active academic programs" to={ROUTES.academicsPrograms} />

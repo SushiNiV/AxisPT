@@ -175,7 +175,7 @@ function AProgSec() {
 
   const filteredSections = useMemo(() => {
     const term = searchSection.toLowerCase();
-    return sections.filter(s => !term || s.section_name?.toLowerCase().includes(term) || s.year_level?.toLowerCase().includes(term) || s.semester_label?.toLowerCase().includes(term));
+    return sections.filter(s => !term || s.section_name?.toLowerCase().includes(term) || s.year_level?.toLowerCase().includes(term) || s.semester_label?.toLowerCase().includes(term) || s.adviser_name?.toLowerCase().includes(term));
   }, [sections, searchSection]);
 
   const totalPages = Math.ceil(filteredSections.length / rowsPerPage) || 1;
@@ -417,12 +417,13 @@ function AProgSec() {
                     </ul>
                   ) : (
                     <div className="min-h-0 flex-1 overflow-hidden h-full">
-                      <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+                      <table className="w-full min-w-[820px] border-collapse text-left text-sm">
                         <thead>
                           <tr>
                             <th scope="col" className={TH}>Section</th>
                             <th scope="col" className={TH}>Year</th>
                             <th scope="col" className={TH}>Semester</th>
+                            <th scope="col" className={TH}>Adviser</th>
                             <th scope="col" className={TH}>Students</th>
                             {isAdmin && <th scope="col" className={`${TH} w-44`}><span className="sr-only">Actions</span></th>}
                           </tr>
@@ -438,6 +439,9 @@ function AProgSec() {
                               </td>
                               <td className="px-3 py-3">
                                 <div className="h-4 w-24 animate-pulse rounded bg-surface-2" />
+                              </td>
+                              <td className="px-3 py-3">
+                                <div className="h-4 w-28 animate-pulse rounded bg-surface-2" />
                               </td>
                               <td className="px-3 py-3">
                                 <div className="h-4 w-8 animate-pulse rounded bg-surface-2" />
@@ -469,6 +473,7 @@ function AProgSec() {
                                {sec.is_active === false && <Badge className="ml-2">Archived</Badge>}
                              </span>
                              <span className="block truncate text-xs text-ink-2">{sec.year_level} &middot; {sec.semester_label}</span>
+                             <span className="block truncate text-xs text-ink-2">Adviser: {sec.adviser_name || 'None'}</span>
                              <span className="block truncate text-xs text-ink-2">{sec.student_count ?? 0} students</span>
                            </span>
                            <BiChevronRight aria-hidden="true" className="shrink-0 text-xl text-ink-3" />
@@ -478,12 +483,13 @@ function AProgSec() {
                   </ul>
                 ) : (
                   <div className="min-h-0 flex-1 overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden h-full">
-                    <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+                    <table className="w-full min-w-[820px] border-collapse text-left text-sm">
                       <thead>
                         <tr>
                           <th scope="col" className={TH}>Section</th>
                           <th scope="col" className={TH}>Year</th>
                           <th scope="col" className={TH}>Semester</th>
+                          <th scope="col" className={TH}>Adviser</th>
                           <th scope="col" className={TH}>Students</th>
                           {isAdmin && <th scope="col" className={`${TH} w-44`}><span className="sr-only">Actions</span></th>}
                         </tr>
@@ -497,6 +503,7 @@ function AProgSec() {
                             </td>
                             <td className="px-3 py-3 text-ink-2">{sec.year_level}</td>
                             <td className="px-3 py-3 text-ink-2">{sec.semester_label}</td>
+                            <td className="px-3 py-3 text-ink-2">{sec.adviser_name || <span className="text-ink-3">No adviser</span>}</td>
                             <td className="px-3 py-3 text-ink-2 tabular-nums">{sec.student_count ?? 0}</td>
                             {isAdmin && (
                               <td className="py-2 pl-3 pr-3">
@@ -546,6 +553,9 @@ function AProgSec() {
               <dt className="text-ink-2">Semester</dt>
               <dd className="text-right font-medium text-ink">{sheetSection.semester_label}</dd>
               
+              <dt className="text-ink-2">Adviser</dt>
+              <dd className="text-right font-medium text-ink">{sheetSection.adviser_name || 'None'}</dd>
+
               <dt className="text-ink-2">Students</dt>
               <dd className="text-right font-medium text-ink tabular-nums">{sheetSection.student_count ?? 0}</dd>
             </dl>

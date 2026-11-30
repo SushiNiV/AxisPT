@@ -19,6 +19,7 @@ const { parseId } = require('../../utils/request');
 const { audit } = require('../../utils/audit');
 const { notifyGradesPosted } = require('../services/notification/notificationEvents');
 const { checkStudentStanding } = require('../services/notification/standingWatcher');
+const SectionModel = require('../models/sectionModel');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -46,6 +47,56 @@ async function resolveFacultyId(req) {
   return GradeManageModel.findFacultyIdByUserId(req.user.id);
 }
 
+const isExternal = (req) => req.user?.role === 'external';
+const slotKey = (courseId, yearLevel, semesterId) =>
+  `${Number(courseId)}-${Number(yearLevel)}-${Number(semesterId)}`;
+
+/** The grade slots an external instructor may use for this student, or a 403. */
+async function externalAllowedSlots(req, studentId) {
+  const facultyId = req.user.faculty_id;
+  if (!facultyId) throw new HttpError(403, 'No instructor record is linked to this account.');
+  const slots = await SectionModel.getInstructorSlots(facultyId, studentId);
+  if (slots.length === 0) throw new HttpError(403, 'You are not assigned to this student in the current term.');
+  return new Set(slots.map((s) => slotKey(s.course_id, s.year_level, s.semester_id)));
+}
+
+/** Keeps only the allowed courses of a grade sheet, dropping empty semesters and years. */
+function restrictGradeSheet(sheet, allowed) {
+  const years = sheet.years
+    .map((y) => ({
+      ...y,
+      semesters: y.semesters
+        .map((s) => ({
+          ...s,
+          courses: s.courses.filter((c) => allowed.has(slotKey(c.courseId, y.yearLevel, s.semesterId))),
+        }))
+        .filter((s) => s.courses.length > 0),
+    }))
+    .filter((y) => y.semesters.length > 0);
+  return { ...sheet, years };
+}
+
+/** One history entry per grade that actually changed, with old and new values. */
+async function auditGradeChanges(req, studentId, before, after) {
+  const strip = ({ grade_id, ...rest }) => rest;
+  const beforeByKey = new Map(before.map((r) => [`${r.course_id}-${r.year_level}`, r]));
+
+  for (const row of after) {
+    const old = beforeByKey.get(`${row.course_id}-${row.year_level}`) ?? null;
+    const oldValues = old ? strip(old) : null;
+    const newValues = strip(row);
+    if (oldValues && JSON.stringify(oldValues) === JSON.stringify(newValues)) continue;
+
+    await audit(req, {
+      tableName: 'grades',
+      recordId: row.grade_id,
+      action: old ? 'GRADE_UPDATED' : 'GRADE_CREATED',
+      oldValues,
+      newValues: { student_id: studentId, by_role: req.user.role, ...newValues },
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Handlers: reading
 // ---------------------------------------------------------------------------
@@ -59,6 +110,7 @@ exports.getGradableCourses = async (req, res) => {
 /** GET /students/:id/grades */
 exports.getStudentGrades = async (req, res) => {
   const studentId = parseId(req.params.id);
+  const allowed = isExternal(req) ? await externalAllowedSlots(req, studentId) : null;
 
   const gradeSheet = await GradeManageModel.getGradeSheet(studentId);
   if (!gradeSheet) {
@@ -68,7 +120,7 @@ exports.getStudentGrades = async (req, res) => {
     );
   }
 
-  res.status(200).json({ success: true, data: gradeSheet });
+  res.status(200).json({ success: true, data: allowed ? restrictGradeSheet(gradeSheet, allowed) : gradeSheet });
 };
 
 /** GET /students/:id/gradable-courses  Curriculum courses with prerequisite and pass status. */
@@ -128,8 +180,27 @@ exports.updateStudentGrades = async (req, res) => {
     throw new HttpError(400, 'All grade entries must belong to the supplied semester_id.');
   }
 
+  if (isExternal(req)) {
+    const allowed = await externalAllowedSlots(req, studentId);
+    if (grades.some((g) => !allowed.has(slotKey(g?.courseId, g?.yearLevel, g?.semesterId)))) {
+      throw new HttpError(403, 'You can only grade courses you are assigned to in your current sections.');
+    }
+    const eligibility = await GradeManageModel.checkPrerequisiteEligibility(
+      studentId, grades.map((g) => Number(g.courseId))
+    );
+    if ([...eligibility.values()].some((e) => !e.eligible)) {
+      throw new HttpError(403, 'A prerequisite for one of these courses has not been passed. Ask a CPT administrator.');
+    }
+  }
+
+  const courseIds = [...new Set(grades.map((g) => Number(g.courseId)))];
+  const before = await GradeManageModel.getGradeSnapshots(studentId, Number(semesterId), courseIds);
+
   const facultyId = await resolveFacultyId(req);
   const saved = await GradeManageModel.saveGrades(studentId, facultyId, grades).catch(translateDbError);
+
+  const after = await GradeManageModel.getGradeSnapshots(studentId, Number(semesterId), courseIds);
+  await auditGradeChanges(req, studentId, before, after);
 
   // Waiving a prerequisite is an exception worth a permanent record.
   for (const entry of saved.filter((s) => s.missingPrereqIds.length > 0)) {

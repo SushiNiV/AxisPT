@@ -20,6 +20,11 @@ const router = express.Router();
 const anyRole   = [verifyToken, requireRole('admin', 'faculty', 'student')];
 const staff     = [verifyToken, requireRole('admin', 'faculty')];
 const adminOnly = [verifyToken, requireRole('admin')];
+const external = [verifyToken, requireRole('external')];
+
+// Grade reading/saving only: external instructors are limited to their own
+// sections and courses inside gradeController.
+const gradeEditors = [verifyToken, requireRole('admin', 'faculty', 'external')];
 
 // NOTE: /login and /google are mounted in Server.js under /api/auth.
 
@@ -38,8 +43,8 @@ router.put('/users/:id', ...adminOnly, staffController.update);
 router.delete('/users/:id', ...adminOnly, staffController.remove);
 router.post('/users/:id/restore', ...adminOnly, staffController.restore);
 
-// Same list, also open to faculty (adviser dropdowns, etc.).
 router.get('/faculties', ...staff, staffController.list);
+router.get('/faculties/assignable', ...staff, staffController.listAssignable);
 
 // ---------- AI assistant ----------
 router.post('/assistant/ask', ...anyRole, assistantController.ask);
@@ -61,8 +66,8 @@ router.delete('/students/:id', ...staff, studentController.deleteStudent);
 router.post('/students/:id/restore', ...staff, studentController.restoreStudent);
 
 // ---------- Grades ----------
-router.get('/students/:id/grades', ...staff, gradeController.getStudentGrades);
-router.put('/students/:id/grades', ...staff, gradeController.updateStudentGrades);
+router.get('/students/:id/grades', ...gradeEditors, gradeController.getStudentGrades);
+router.put('/students/:id/grades', ...gradeEditors, gradeController.updateStudentGrades);
 router.get('/students/:id/grades/archived', ...staff, gradeController.getArchivedStudentGrades);
 router.get('/students/:id/gradable-courses', ...staff, gradeController.getGradableCoursesForStudent);
 router.post('/students/:id/grades/:courseId/archive', ...staff, gradeController.archiveStudentGrade);
@@ -72,8 +77,10 @@ router.get('/courses/gradable', ...staff, gradeController.getGradableCourses); /
 
 // ---------- Documents ----------
 router.get('/student-form/:id', ...staff, documentController.getStudentFormById);
+router.put('/student-form/:id', ...staff, studentController.updateStudentFromForm);
 router.get('/term-grade/:id', ...staff, documentController.getTermGradeById);
 router.get('/course-outline/:id', ...staff, documentController.getCourseOutlineById);
+
 
 // ---------- Academic years (admin) ----------
 router.get('/academic-years', ...adminOnly, academicController.getAcademicYears);
@@ -111,9 +118,15 @@ router.get('/sections/archived', ...adminOnly, sectionController.getArchivedSect
 router.post('/section-assignments', ...adminOnly, sectionController.addSectionAssignment);
 router.put('/section-assignments/:assignment_id', ...adminOnly, sectionController.updateSectionAssignment);
 router.delete('/section-assignments/:assignment_id', ...adminOnly, sectionController.deleteSectionAssignment);
+router.get('/section-assignments/:assignment_id/faculty', ...staff, sectionController.getAssignmentFaculty);
+router.put('/section-assignments/:assignment_id/courses/:courseId/faculty', ...adminOnly, sectionController.setCourseFaculty);
 router.post('/section-assignments/:assignment_id/restore', ...adminOnly, sectionController.restoreSectionAssignment);
 
 // ---------- History (admin) ----------
 router.get('/history', ...adminOnly, historyController.getHistory);
+
+
+// ---------- External Access ----------
+router.get('/external/sections', ...external, sectionController.getMyAssignedSections);
 
 module.exports = router;

@@ -82,6 +82,11 @@ class UserModel {
     return result.rows;
   }
 
+  static async getRoleName(roleId, client = db) {
+    const { rows } = await client.query('SELECT role_name FROM roles WHERE role_id = $1', [roleId]);
+    return rows[0]?.role_name ?? null;
+  }
+  
   static async getAllDesignations(client = db) {
     const result = await client.query(`
       SELECT designation_id, designation_name FROM designations 

@@ -96,6 +96,7 @@ function AddSection({
       if (sectionOption === "new") {
         if (!sectionNumber || parseInt(sectionNumber, 10) < 1) { openAlert('Missing Fields', 'Please enter a section number of 1 or higher.', 'warning'); return; }
         if (!yearLevel || !semesterId || !academicYearId) { openAlert('Missing Fields', 'Please fill in all required fields.', 'warning'); return; }
+        if (!adviserId) { openAlert('Missing Field', 'Please select an adviser.', 'warning'); return; }
       }
       if (sectionOption === "existing" && !selectedSectionId) { openAlert('Missing Selection', 'Please select a section.', 'warning'); return; }
     }
@@ -248,7 +249,7 @@ function AddSection({
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-sm font-medium text-ink">Academic Year <span className="text-danger">*</span></label>
+            <label className="block text-sm font-medium text-ink">Adviser <span className="text-danger">*</span></label>
             <Dropdown options={academicYearChoices} value={academicYearId} onChange={(val) => { setIsDirty(true); setAcademicYearId(val); }} placeholder="Select Academic Year" />
           </div>
 
