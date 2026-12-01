@@ -38,17 +38,24 @@ class FacultyModel {
   static async getAll(includeInactive = false, { external = false } = {}) {
     const where = [];
     const params = [];
-    if (external !== null) {
-      params.push(external);
-      where.push(`f.is_external = $${params.length}`);
+
+    // If external is false, only show staff. If null, show ALL. If true, only external.
+    if (external === false) {
+      where.push('f.is_external = false');
+    } else if (external === true) {
+      where.push('f.is_external = true');
     }
-    if (!includeInactive) where.push('f.account_status = true');
+
+    if (!includeInactive) {
+      where.push('f.account_status = true');
+    }
+
     const { rows } = await db.query(
       `${FACULTY_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY f.last_name ASC`,
       params
     );
     return rows;
-  }
+}
 
   /** Everyone who can be assigned to teach: CPT staff and external instructors. */
   static async getAssignable() {
@@ -92,13 +99,13 @@ class FacultyModel {
       values.push(value);
       sets.push(`${column} = $${values.length}`);
     };
-
+    if (data.user_id !== undefined) set('user_id', data.user_id); 
     if (data.last_name) set('last_name', data.last_name);
     if (data.first_name) set('first_name', data.first_name);
     if (data.middle_name !== undefined) set('middle_name', data.middle_name);
     if (data.suffix !== undefined) set('suffix', data.suffix);
     if (data.designation_id !== undefined) set('designation', data.designation_id);
-    if (data.program_id !== undefined) set('program_id', data.program_id); // <-- Added program_id
+    if (data.program_id !== undefined) set('program_id', data.program_id);
     if (typeof data.account_status === 'boolean') set('account_status', data.account_status);
     if (typeof data.is_external === 'boolean') set('is_external', data.is_external);
 

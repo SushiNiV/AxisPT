@@ -16,7 +16,7 @@ const GOLD = '#ffcb57';
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40';
 const FOCUS_ON_DARK = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60';
 
-export default function Sidebar({ nav, product, pathname, mobileOpen, onClose, onLogout, promo, portalRole }) {
+export default function Sidebar({ nav, product, pathname, mobileOpen, onClose, onLogout, promo, portalRole, isExternal }) {
   const [dark, toggleTheme] = useTheme();
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const [collapsedPref, setCollapsedPref] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1');
@@ -26,7 +26,7 @@ export default function Sidebar({ nav, product, pathname, mobileOpen, onClose, o
   const rail = collapsedPref && isDesktop;
   
   // Use the portalRole prop directly, fallback to Administrator just in case
-  const displayRole = portalRole || 'Administrator';
+  const displayRole = isExternal ? 'Faculty' : (portalRole || 'Administrator');
 
   const toggleCollapse = () => {
     const next = !collapsedPref;
@@ -78,8 +78,15 @@ export default function Sidebar({ nav, product, pathname, mobileOpen, onClose, o
 
         {/* Navigation */}
         <nav aria-label="Main" className={`flex-1 overflow-y-auto ${rail ? 'flex flex-col items-center gap-2 px-0 py-3' : 'space-y-1.5 px-3 py-2'}`}>
-          {nav.map((item) => {
-            const active = pathname.startsWith(item.match || item.to);
+          {nav
+            .filter((item) => {
+              if (isExternal && item.to.includes('/archive')) {
+                return false;
+              }
+              return true;
+            })
+            .map((item) => {
+              const active = pathname.startsWith(item.match || item.to);
             const Icon = item.icon;
 
             if (rail) {

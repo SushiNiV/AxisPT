@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { BiSearch, BiX, BiPrinter, BiFullscreen, BiChevronRight, BiEdit, BiSave } from 'react-icons/bi';
+import { BiSearch, BiX, BiPrinter, BiFullscreen, BiChevronRight } from 'react-icons/bi';
 import BulkAction from '../../../Components/shared/BulkAction';
 import ConfirmationModal from '../../../Components/shared/ConfirmationModal';
 import CourseOutline from '../../AComponents/StudentDocuments/CourseOutline';
@@ -33,10 +33,6 @@ function DocumentsCourseOutline() {
   const [outlineLoading, setOutlineLoading] = useState(false);
   const [outlineError, setOutlineError] = useState(null);
   const [previewScale, setPreviewScale] = useState(DEFAULT_PREVIEW_SCALE);
-  
-  // --- EDITING STATE ---
-  const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
 
   // Print State
   const [printForms, setPrintForms] = useState([]);
@@ -73,7 +69,6 @@ function DocumentsCourseOutline() {
   useEffect(() => {
     if (!selectedStudentId) {
       setOutlineData(null);
-      setIsEditing(false);
       return;
     }
     const fetchOutline = async () => {
@@ -96,28 +91,6 @@ function DocumentsCourseOutline() {
     };
     fetchOutline();
   }, [selectedStudentId]);
-
-  const handleSave = async () => {
-    setIsSaving(true);
-    try {
-      const token = sessionStorage.getItem('token') || localStorage.getItem('token');
-      // Note: You will need to create this backend route
-      const res = await fetch(`${process.env.REACT_APP_API_URL}/admin/course-outline/${selectedStudentId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(outlineData)
-      });
-      if (res.ok) {
-        setIsEditing(false);
-      } else {
-        alert("Failed to save changes.");
-      }
-    } catch (err) {
-      alert("Error saving changes.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   // Derive filter options
   const programOptions = useMemo(() => {
@@ -324,10 +297,8 @@ function DocumentsCourseOutline() {
                         if (!isMobile) { 
                           if (isActive) {
                             setSelectedStudentId(null);
-                            setIsEditing(false);
                           } else {
                             setSelectedStudentId(std.student_id);
-                            setIsEditing(false);
                           }
                         } 
                         toggleSelection(std.student_id); 
@@ -339,7 +310,6 @@ function DocumentsCourseOutline() {
                         onChange={() => {
                           if (isActive) {
                             setSelectedStudentId(null);
-                            setIsEditing(false);
                           }
                           toggleSelection(std.student_id);
                         }} 
@@ -374,44 +344,17 @@ function DocumentsCourseOutline() {
               
               {/* ACTION BUTTONS */}
               <div className="flex gap-2">
-                {isEditing ? (
-                  <>
-                   <Button 
-                    onClick={() => { 
-                      setIsEditing(false); 
-                      const currentId = selectedStudentId;
-                      setSelectedStudentId(null);
-                      setTimeout(() => setSelectedStudentId(currentId), 10);
-                    }} 
-                    variant="secondary" 
-                    className="shadow-lift"
-                  >
-                    Cancel
-                  </Button>
-                    <Button onClick={handleSave} disabled={isSaving} className="shadow-lift">
-                      <BiSave className="text-lg" /> {isSaving ? 'Saving...' : 'Save Changes'}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button onClick={() => setIsEditing(true)} disabled={!selectedStudent} className="shadow-lift">
-                      <BiEdit className="text-lg" /> Edit Document
-                    </Button>
-                    <Button onClick={() => setShowBulkPrintConfirm(true)} disabled={selectedIds.length === 0 || isPreparingPrint} className="shadow-lift">
-                      <BiPrinter className="text-lg" /> {isPreparingPrint ? 'Preparing…' : `Print (${selectedIds.length})`}
-                    </Button>
-                  </>
-                )}
+                <Button onClick={() => setShowBulkPrintConfirm(true)} disabled={selectedIds.length === 0 || isPreparingPrint} className="shadow-lift">
+                  <BiPrinter className="text-lg" /> {isPreparingPrint ? 'Preparing…' : `Print (${selectedIds.length})`}
+                </Button>
               </div>
 
-              {!isEditing && (
-                <div className="flex flex-col overflow-hidden rounded-ctl border !border-line bg-surface shadow-lift">
-                  <button onClick={resetPreviewScale} disabled={previewScale === DEFAULT_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-lg text-brand hover:bg-surface-2 disabled:opacity-50"><BiFullscreen /></button>
-                  <button onClick={() => changePreviewScale(PREVIEW_SCALE_STEP)} disabled={previewScale >= MAX_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">+</button>
-                  <div className="flex h-10 items-center justify-center border-b !border-line bg-surface-2 px-2 text-xs font-bold tabular-nums text-ink-2">{Math.round(previewScale * 100)}%</div>
-                  <button onClick={() => changePreviewScale(-PREVIEW_SCALE_STEP)} disabled={previewScale <= MIN_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">−</button>
-                </div>
-              )}
+              <div className="flex flex-col overflow-hidden rounded-ctl border !border-line bg-surface shadow-lift">
+                <button onClick={resetPreviewScale} disabled={previewScale === DEFAULT_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-lg text-brand hover:bg-surface-2 disabled:opacity-50"><BiFullscreen /></button>
+                <button onClick={() => changePreviewScale(PREVIEW_SCALE_STEP)} disabled={previewScale >= MAX_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">+</button>
+                <div className="flex h-10 items-center justify-center border-b !border-line bg-surface-2 px-2 text-xs font-bold tabular-nums text-ink-2">{Math.round(previewScale * 100)}%</div>
+                <button onClick={() => changePreviewScale(-PREVIEW_SCALE_STEP)} disabled={previewScale <= MIN_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">−</button>
+              </div>
             </div>
 
             <div className="h-full w-full overflow-auto p-12 pb-24 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -449,11 +392,7 @@ function DocumentsCourseOutline() {
                 <div className="mx-auto flex w-fit shrink-0 justify-center">
                   <div className="shadow-lift transition-transform duration-200" style={{ width: `calc(${PAGE_WIDTH_MM}mm * ${previewScale})`, height: `calc(${PAGE_HEIGHT_MM}mm * ${previewScale})`, backgroundColor: '#ffffff', colorScheme: 'light' }}>
                     <div style={{ width: `${PAGE_WIDTH_MM}mm`, height: `${PAGE_HEIGHT_MM}mm`, transform: `scale(${previewScale})`, transformOrigin: 'top left', backgroundColor: '#ffffff', color: '#000000' }}>
-                      <CourseOutline 
-                        data={outlineData} 
-                        isEditing={isEditing}
-                        onUpdate={(newData) => setOutlineData(newData)}
-                      />
+                      <CourseOutline data={outlineData} />
                     </div>
                   </div>
                 </div>

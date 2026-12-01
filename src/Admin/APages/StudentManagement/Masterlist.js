@@ -117,7 +117,8 @@ function Masterlist() {
  
   const [showAddStudent, setShowAddStudent] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
- 
+  const [reviewMode, setReviewMode] = useState(false);
+
   const [selectedIds, setSelectedIds] = useState([]);
   const [showBulkEdit, setShowBulkEdit] = useState(false);
  
@@ -153,6 +154,13 @@ function Masterlist() {
   const appliedFocus = useRef(null);
 
 
+  useEffect(() => {
+    if (searchParams.get('reviewRequired') === 'true') {
+      setReviewMode(true);
+    } else {
+      setReviewMode(false);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (!focusParam || loading || appliedFocus.current === focusParam) return;
@@ -321,6 +329,7 @@ function Masterlist() {
   };
  
   const term = searchTerm.toLowerCase();
+
   const matchesBase = (std) => {
     const fullName = `${std.first_name} ${std.last_name}`.toLowerCase();
     const matchesSearch =
@@ -331,11 +340,18 @@ function Masterlist() {
     const matchesYearLevel =
       !selectedYearLevel || std.year_level?.toString() === selectedYearLevel.charAt(0);
     const matchesSection = !selectedSection || std.section_name === selectedSection;
-    const matchesStanding = !selectedStanding || std.standing === selectedStanding; // <-- ADDED
+    const matchesStanding = !selectedStanding || std.standing === selectedStanding;
     const matchesFocus = !focusIds || focusIds.includes(std.student_id);
-    return matchesSearch && matchesProgram && matchesYearLevel && matchesSection && matchesStanding && matchesFocus;
+    
+    // NEW: Only show if they need review AND reviewMode is active
+    const matchesReview = !reviewMode || (
+      std.standing === 'Irregular' || 
+      (std.academic_status && std.academic_status !== 'No Probationary')
+    );
+
+    return matchesSearch && matchesProgram && matchesYearLevel && matchesSection && matchesStanding && matchesFocus && matchesReview;
   };
- 
+
   // Everything except the probation filter: the status chips count from this set.
   const baseFiltered = students.filter(matchesBase);
   const filteredStudents = baseFiltered.filter(
@@ -829,6 +845,22 @@ function Masterlist() {
             <span className="hidden sm:inline">Add student</span>
           </Button>
         </div>
+
+                {reviewMode && (
+          <div className="flex shrink-0 items-center justify-between gap-3 rounded-ctl bg-brand-soft px-3.5 py-2.5 text-sm text-brand-ink">
+            <span>Showing students requiring manual year-end review.</span>
+            <button 
+              type="button" 
+              onClick={() => { 
+                setReviewMode(false); 
+                setSearchParams({}); 
+              }} 
+              className="font-bold underline hover:opacity-80"
+            >
+              Show All Students
+            </button>
+          </div>
+        )}
  
         {/* Probation quick filters */}
         <div

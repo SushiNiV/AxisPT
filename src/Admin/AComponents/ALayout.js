@@ -24,8 +24,8 @@ function ALayout() {
   const isAdmin = roleStr.includes('admin') || roleStr.includes('superadmin');
   
   // Determine display string
-  const portalRoleText = roleStr.includes('faculty') ? 'Faculty' : 'Administrator';
-
+  const isExternal = roleStr.includes('external');
+  const portalRoleText = isExternal ? 'External Faculty' : (roleStr.includes('faculty') ? 'Faculty' : 'Administrator');
   const user = {
     name: stored('username') || 'Administrator',
     email: stored('email') || '—',
@@ -35,9 +35,14 @@ function ALayout() {
 
   return (
     <AppShell
-      nav={NAV.filter((item) => !item.adminOnly || isAdmin)}
+      nav={NAV.filter((item) => {
+        if (item.adminOnly && !isAdmin) return false;
+        if (item.to === '/portal/archive' && isExternal) return false;
+        return true;
+      })}
       extraTitles={EXTRA_TITLES}
-      portalRole={portalRoleText} // <--- Dynamic String
+      portalRole={portalRoleText} 
+      isExternal={isExternal}
       product="Axis CPT Portal"
       logo={cptLogo}
       subtitle="Our Lady of Fatima University · College of Physical Therapy"

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { BiSearch, BiX, BiPrinter, BiFullscreen, BiChevronRight, BiEdit, BiSave } from 'react-icons/bi';
+import { BiSearch, BiX, BiPrinter, BiFullscreen, BiChevronRight } from 'react-icons/bi';
 import BulkAction from '../../../Components/shared/BulkAction';
 import ConfirmationModal from '../../../Components/shared/ConfirmationModal';
 import TermGrade from '../../AComponents/StudentDocuments/TermGrade';
@@ -38,10 +38,6 @@ function DocumentsTermGrade() {
   const [printError, setPrintError] = useState(null);
   const [showBulkPrintConfirm, setShowBulkPrintConfirm] = useState(false);
 
-  // --- EDITING STATE ---
-  const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-
   // Period Selection State
   const [termGradeData, setTermGradeData] = useState(null);
   const [gradeLoading, setGradeLoading] = useState(false);
@@ -72,7 +68,7 @@ function DocumentsTermGrade() {
 
   useEffect(() => {
     if (!selectedStudentId) {
-      setTermGradeData(null); setAcademicPeriods([]); setSelectedYearLevel(null); setSelectedSemesterId(null); setIsEditing(false);
+      setTermGradeData(null); setAcademicPeriods([]); setSelectedYearLevel(null); setSelectedSemesterId(null);
       return;
     }
     setSelectedYearLevel(null); setSelectedSemesterId(null);
@@ -124,27 +120,6 @@ function DocumentsTermGrade() {
   }, [selectedStudentId, selectedYearLevel, selectedSemesterId]);
 
   useEffect(() => { fetchTermGrade(); }, [fetchTermGrade]);
-
-  const handleSave = async () => {
-    setIsSaving(true);
-    try {
-      const token = sessionStorage.getItem('token') || localStorage.getItem('token');
-      const res = await fetch(`${process.env.REACT_APP_API_URL}/admin/term-grade/${selectedStudentId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(termGradeData)
-      });
-      if (res.ok) {
-        setIsEditing(false);
-      } else {
-        alert("Failed to save changes.");
-      }
-    } catch (err) {
-      alert("Error saving changes.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   // Derive filter options
   const programOptions = useMemo(() => {
@@ -337,8 +312,8 @@ function DocumentsTermGrade() {
                       className={`flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors hover:bg-surface-2 ${isActive ? 'bg-brand-soft' : ''}`} 
                       onClick={() => { 
                         if (!isMobile) { 
-                          if (isActive) { setSelectedStudentId(null); setIsEditing(false); } 
-                          else { setSelectedStudentId(std.student_id); setIsEditing(false); }
+                          if (isActive) { setSelectedStudentId(null); } 
+                          else { setSelectedStudentId(std.student_id); }
                         } 
                         toggleStudentSelection(std.student_id); 
                       }}
@@ -347,7 +322,7 @@ function DocumentsTermGrade() {
                         type="checkbox" 
                         checked={isSelected} 
                         onChange={() => {
-                          if (isActive) { setSelectedStudentId(null); setIsEditing(false); }
+                          if (isActive) { setSelectedStudentId(null); }
                           toggleStudentSelection(std.student_id);
                         }} 
                         onClick={(e) => e.stopPropagation()} 
@@ -396,40 +371,22 @@ function DocumentsTermGrade() {
               </div>
             </div>
 
-                       <div className="absolute right-6 top-6 z-20 flex flex-col items-end gap-3">
+            <div className="absolute right-6 top-6 z-20 flex flex-col items-end gap-3">
               {printError && <span className="rounded bg-danger-soft px-3 py-1 text-xs font-semibold text-danger shadow-sm">{printError}</span>}
               
               {/* ACTION BUTTONS */}
               <div className="flex flex-wrap justify-end gap-2">
-                {isEditing ? (
-                  <>
-                    <Button onClick={() => { setIsEditing(false); fetchTermGrade(); }} variant="secondary" className="shadow-lift">
-                      Cancel
-                    </Button>
-                    <Button onClick={handleSave} disabled={isSaving} className="shadow-lift">
-                      <BiSave className="text-lg" /> {isSaving ? 'Saving...' : 'Save Changes'}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button onClick={() => setIsEditing(true)} disabled={!selectedStudent} className="shadow-lift">
-                      <BiEdit className="text-lg" /> Edit Document
-                    </Button>
-                    <Button onClick={() => setShowBulkPrintConfirm(true)} disabled={selectedStudentIds.length === 0 || isPreparingPrint} className="shadow-lift">
-                      <BiPrinter className="text-lg" /> {isPreparingPrint ? 'Preparing…' : `Print (${selectedStudentIds.length})`}
-                    </Button>
-                  </>
-                )}
+                <Button onClick={() => setShowBulkPrintConfirm(true)} disabled={selectedStudentIds.length === 0 || isPreparingPrint} className="shadow-lift">
+                  <BiPrinter className="text-lg" /> {isPreparingPrint ? 'Preparing…' : `Print (${selectedStudentIds.length})`}
+                </Button>
               </div>
 
-              {!isEditing && (
-                <div className="flex flex-col overflow-hidden rounded-ctl border !border-line bg-surface shadow-lift">
-                  <button onClick={resetPreviewScale} disabled={previewScale === DEFAULT_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-lg text-brand hover:bg-surface-2 disabled:opacity-50"><BiFullscreen /></button>
-                  <button onClick={() => changePreviewScale(PREVIEW_SCALE_STEP)} disabled={previewScale >= MAX_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">+</button>
-                  <div className="flex h-10 items-center justify-center border-b !border-line bg-surface-2 px-2 text-xs font-bold tabular-nums text-ink-2">{Math.round(previewScale * 100)}%</div>
-                  <button onClick={() => changePreviewScale(-PREVIEW_SCALE_STEP)} disabled={previewScale <= MIN_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">−</button>
-                </div>
-              )}
+              <div className="flex flex-col overflow-hidden rounded-ctl border !border-line bg-surface shadow-lift">
+                <button onClick={resetPreviewScale} disabled={previewScale === DEFAULT_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-lg text-brand hover:bg-surface-2 disabled:opacity-50"><BiFullscreen /></button>
+                <button onClick={() => changePreviewScale(PREVIEW_SCALE_STEP)} disabled={previewScale >= MAX_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center border-b !border-line text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">+</button>
+                <div className="flex h-10 items-center justify-center border-b !border-line bg-surface-2 px-2 text-xs font-bold tabular-nums text-ink-2">{Math.round(previewScale * 100)}%</div>
+                <button onClick={() => changePreviewScale(-PREVIEW_SCALE_STEP)} disabled={previewScale <= MIN_PREVIEW_SCALE} className="flex h-10 w-10 items-center justify-center text-xl font-bold text-brand hover:bg-surface-2 disabled:opacity-50">−</button>
+              </div>
             </div>
 
             <div className="h-full w-full overflow-auto p-12 pb-24 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -452,11 +409,7 @@ function DocumentsTermGrade() {
                 <div className="mx-auto flex w-fit shrink-0 justify-center mt-12">
                   <div className="shadow-lift transition-transform duration-200" style={{ width: `calc(${PAGE_WIDTH_MM}mm * ${previewScale})`, height: `calc(${PAGE_HEIGHT_MM}mm * ${previewScale})`, backgroundColor: '#ffffff', colorScheme: 'light' }}>
                     <div style={{ width: `${PAGE_WIDTH_MM}mm`, height: `${PAGE_HEIGHT_MM}mm`, transform: `scale(${previewScale})`, transformOrigin: 'top left', backgroundColor: '#ffffff', color: '#000000' }}>
-                      <TermGrade 
-                        data={termGradeData} 
-                        isEditing={isEditing}
-                        onUpdate={(newData) => setTermGradeData(newData)}
-                      />
+                      <TermGrade data={termGradeData} />
                     </div>
                   </div>
                 </div>

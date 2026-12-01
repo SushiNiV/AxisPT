@@ -116,7 +116,7 @@ exports.update = async (req, res) => {
   const before = await FacultyModel.getByUserId(userId);
   if (!before) throw new HttpError(404, 'User not found.');
 
-  let updated;
+    let updated;
   try {
     updated = await withTransaction(async (client) => {
       await UserModel.updateAccount(userId, { username, email, isActive: is_active }, client);
@@ -125,13 +125,26 @@ exports.update = async (req, res) => {
         await UserModel.setRole(userId, role_id, client);
         external = await isExternalRole(role_id, client);
       }
+
+      // NEW: If they are becoming an external faculty, remove their user login
+      let finalUserId = userId;
+      if (external === true) {
+        // Unlink the user_id from faculties so the constraint is satisfied
+        finalUserId = null; 
+        // Note: You probably also want to DELETE from users or set is_active = false
+        await client.query('UPDATE users SET is_active = false WHERE user_id = $1', [userId]);
+      }
+
       const designationId = await resolveDesignationId({ designation_id, new_designation_name }, client);
+      
       return FacultyModel.updateByUserId(userId, {
         last_name, first_name, middle_name, suffix,
         designation_id: designationId,
         program_id: external ? null : (program_id === '' ? null : program_id),
         is_external: external,
         account_status: typeof is_active === 'boolean' ? is_active : undefined,
+        // Pass the new user_id (null if external)
+        user_id: finalUserId
       }, client);
     });
   } catch (err) {
