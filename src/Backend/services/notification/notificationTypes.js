@@ -10,6 +10,7 @@ const TYPES = Object.freeze({
   INCOMPLETE_GRADE: 'incomplete_grade',
   STANDING_CHANGED: 'standing_changed',
   STUDENTS_AT_RISK: 'students_at_risk',
+  ROLLOVER_REVIEW: 'rollover_review', // <--- ADDED
   ACCOUNT: 'account',
   ENROLLMENT: 'enrollment', // reserved: no producer yet
   SYSTEM: 'system',         // reserved: no producer yet

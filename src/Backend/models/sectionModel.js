@@ -78,7 +78,7 @@ class SectionModel {
        INNER JOIN semester sem ON sa.semester_id = sem.semester_id
        INNER JOIN academic_year ay ON sa.year_id = ay.year_id
        LEFT JOIN faculties adv ON adv.faculty_id = sa.adviser_id
-       LEFT JOIN student_education se ON sa.assignment_id = se.assignment_id
+       LEFT JOIN student_education se ON sa.assignment_id = se.assignment_id AND se.is_current = true
        WHERE ${conditions.join(' AND ')}
        GROUP BY
          s.section_id, s.section_name, s.program_id,
@@ -110,7 +110,7 @@ class SectionModel {
        INNER JOIN semester sem ON sa.semester_id = sem.semester_id
        INNER JOIN academic_year ay ON sa.year_id = ay.year_id
        INNER JOIN programs p ON s.program_id = p.program_id
-       LEFT JOIN student_education se ON sa.assignment_id = se.assignment_id
+       LEFT JOIN student_education se ON sa.assignment_id = se.assignment_id AND se.is_current = true
        WHERE sa.is_active = false
        GROUP BY
          s.section_id, s.section_name,
@@ -319,7 +319,7 @@ class SectionModel {
               CASE WHEN adv.faculty_id IS NULL THEN NULL
                    ELSE adv.last_name || ', ' || adv.first_name END AS adviser_name,
               (SELECT COUNT(DISTINCT se.student_id)::int FROM student_education se
-                WHERE se.assignment_id = sa.assignment_id) AS student_count,
+                WHERE se.assignment_id = sa.assignment_id AND se.is_current = true) AS student_count,
               (SELECT json_agg(json_build_object(
                         'course_id', c2.course_id, 'course_code', c2.course_code,
                         'course_name', c2.course_name, 'role', scf2.role,
@@ -344,6 +344,54 @@ class SectionModel {
                        WHERE scf.assignment_id = sa.assignment_id AND scf.faculty_id = $1)
         ORDER BY p.program_abbr, sa.year_level, s.section_name`,
       [facultyId]
+    );
+    return rows;
+  }
+
+    /** Courses a section offers this term, with their current lecture and laboratory instructors. */
+  static async getSectionCourses(assignmentId, client = db) {
+    const instructors = (role) => `
+      COALESCE((SELECT json_agg(json_build_object(
+                  'faculty_id', f.faculty_id,
+                  'name', f.last_name || ', ' || f.first_name,
+                  'is_external', f.is_external) ORDER BY f.last_name, f.first_name)
+                  FROM section_course_faculty scf
+                  JOIN faculties f ON f.faculty_id = scf.faculty_id
+                 WHERE scf.assignment_id = $1 AND scf.course_id = co.course_id
+                   AND scf.role = '${role}'), '[]'::json)`;
+
+    const { rows } = await client.query(
+      `WITH a AS (
+         SELECT sa.year_level::text::int AS year_level, sa.semester_id, s.program_id
+           FROM section_assignments sa JOIN sections s ON s.section_id = sa.section_id
+          WHERE sa.assignment_id = $1
+       ), enrolled AS (
+         SELECT DISTINCT curriculum_id FROM student_education
+          WHERE assignment_id = $1 AND curriculum_id IS NOT NULL
+       ), curricula_in_use AS (
+         SELECT curriculum_id FROM enrolled
+         UNION
+         SELECT c.curriculum_id FROM curricula c JOIN a ON a.program_id = c.program_id
+          WHERE c.is_active = true AND NOT EXISTS (SELECT 1 FROM enrolled)
+       )
+        SELECT co.course_id, co.course_code, co.course_name, co.lec_units, co.lab_units,
+          COALESCE((SELECT json_agg(json_build_object(
+            'faculty_id', f.faculty_id,
+            'name', f.last_name || ', ' || f.first_name,
+            'is_external', f.is_external) ORDER BY f.last_name, f.first_name)
+            FROM course_instructors ci
+            JOIN faculties f ON f.faculty_id = ci.faculty_id
+            WHERE ci.course_id = co.course_id AND f.account_status = true), '[]'::json) AS eligible,
+              ${instructors('lecture')} AS lecture,
+              ${instructors('laboratory')} AS laboratory
+         FROM courses co
+        WHERE co.is_archived IS NOT TRUE
+          AND co.course_id IN (
+                SELECT cc.course_id FROM curriculum_courses cc
+                  JOIN a ON cc.year_level = a.year_level AND cc.semester_id = a.semester_id
+                  JOIN curricula_in_use ciu ON ciu.curriculum_id = cc.curriculum_id)
+        ORDER BY co.course_code`,
+      [assignmentId]
     );
     return rows;
   }

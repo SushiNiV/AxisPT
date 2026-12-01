@@ -6,6 +6,7 @@ import Modal from '../../../Components/ui/Modal';
 import Button from '../../../Components/ui/Button';
 import TextField from '../../../Components/ui/Textfield';
 import NumberInput from '../../../Components/ui/NumberInput';
+import MultiSelect from '../../../Components/shared/MultiSelect';
 
 function AddCourse({ onClose, onSuccess, courseToEdit = null }) {
   const [formData, setFormData] = useState({
@@ -365,37 +366,20 @@ function AddCourse({ onClose, onSuccess, courseToEdit = null }) {
           {/* Prerequisites */}
           <div>
             <h4 className="mb-4 text-sm font-semibold text-ink border-t !border-line pt-6">Prerequisites</h4>
-            <div className="space-y-3">
-              <div className="relative" ref={prereqRef}>
-                <TextField label="Search Prerequisites" value={prereqSearch} onChange={(e) => { setPrereqSearch(e.target.value); setShowPrereqDropdown(true); }} onFocus={() => setShowPrereqDropdown(true)} placeholder="Type to search courses..." />
-                {showPrereqDropdown && filteredAvailable.length > 0 && (
-                  <div className="absolute left-0 top-[calc(100%+4px)] z-50 max-h-48 w-full overflow-y-auto rounded-ctl border border-line bg-surface p-1 shadow-xl">
-                    {filteredAvailable.map(course => (
-                      <div
-                        key={course.course_id}
-                        onClick={() => togglePrereq(course)}
-                        className="cursor-pointer truncate rounded-md px-3 py-2 text-sm text-ink hover:bg-surface-2"
-                      >
-                        {course.course_code} — {course.course_name}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {selectedPrerequisites.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-2">
-                  {selectedPrerequisites.map(p => (
-                    <span key={p.id} className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft py-1 pl-3 pr-2 text-xs font-medium text-brand-ink">
-                      {p.code} - {p.name}
-                      <button type="button" onClick={() => removePrereq(p.id)} className="grid h-4 w-4 place-items-center rounded-full hover:bg-brand/20">
-                        <BiX className="text-sm" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+            <MultiSelect
+              options={availableCourses
+                .filter(c => !isEditMode || c.course_id !== courseToEdit.course_id)
+                .map(c => ({ value: c.course_id, label: `${c.course_code} — ${c.course_name}` }))}
+              value={selectedPrerequisites.map(p => p.id)}
+              onChange={(ids) => {
+                setIsDirty(true);
+                setSelectedPrerequisites(ids.map(id => {
+                  const c = availableCourses.find(x => x.course_id === id);
+                  return { id, code: c?.course_code, name: c?.course_name };
+                }));
+              }}
+              placeholder="Search and select prerequisites"
+            />
           </div>
 
           {/* Curriculum Assignments */}

@@ -5,9 +5,9 @@ import '../../../GlobalStyle/Global.css';
 
 function ADocuments() {
   const documentTabs = [
-    { label: 'Student Form', path: '/admin/documents/student-form' },
-    { label: 'Term Grade', path: '/admin/documents/term-grade' },
-    { label: 'Course Curriculum', path: '/admin/documents/course-curriculum' },
+    { label: 'Student Form', path: '/portal/documents/student-form' },
+    { label: 'Term Grade', path: '/portal/documents/term-grade' },
+    { label: 'Course Curriculum', path: '/portal/documents/course-curriculum' },
   ];
   return (
     <div className="InnerContainer">

@@ -87,13 +87,21 @@ function DocumentsTermGrade() {
         if (data.success) {
           const years = data.data.years || [];
           const totalYears = data.data.totalYears || 5;
-          const filtered = years.filter(y => y.yearLevel >= 1 && y.yearLevel <= totalYears);
+          const student = students.find((s) => String(s.student_id) === String(selectedStudentId));
+          const curYear = Number(student?.year_level) || totalYears;
+          const curSem = Number(student?.semester_id) || 3;
+
+          const filtered = years
+            .filter((y) => y.yearLevel >= 1 && y.yearLevel <= Math.min(totalYears, curYear))
+            .map((y) => (y.yearLevel === curYear
+              ? { ...y, semesters: (y.semesters || []).filter((s) => s.semesterId <= curSem) }
+              : y));
           setAcademicPeriods(filtered);
         }
       } catch (err) { console.error('Error fetching academic periods:', err); }
     };
     fetchPeriods();
-  }, [selectedStudentId]);
+  }, [selectedStudentId, students]);
 
   const fetchTermGrade = useCallback(async () => {
     if (!selectedStudentId) return;

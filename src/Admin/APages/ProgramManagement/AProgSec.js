@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  BiSearch, BiPlus, BiX, BiPencil, BiTrash, BiUndo, BiBook, BiChevronRight
+  BiSearch, BiPlus, BiX, BiPencil, BiTrash, BiUndo, BiBook, BiChevronRight, BiUserCheck
 } from 'react-icons/bi';
 import ConfirmationModal from '../../../Components/shared/ConfirmationModal';
 import AddProgram from '../../AComponents/AddModals/AddProgram';
 import AddSection from '../../AComponents/AddModals/AddSection';
+import AddInstructor from '../../AComponents/AddModals/AddInstructor';
 import useMediaQuery from '../../../Components/useMediaQuery';
 import Button from '../../../Components/ui/Button';
 import Badge from '../../../Components/ui/Badge';
@@ -28,7 +29,8 @@ function AProgSec() {
   const [editingProgram, setEditingProgram] = useState(null);
   const [showAddSection, setShowAddSection] = useState(false);
   const [editingSection, setEditingSection] = useState(null);
-  
+  const [assigningSection, setAssigningSection] = useState(null);
+
   const [sheetSection, setSheetSection] = useState(null);
   const [confirmState, setConfirmState] = useState({ isOpen: false });
 
@@ -267,7 +269,8 @@ function AProgSec() {
       
       {showAddProgram && <AddProgram onClose={() => { setShowAddProgram(false); setEditingProgram(null); }} onSuccess={handleProgramSuccess} programToEdit={editingProgram} />}
       {showAddSection && <AddSection onClose={() => { setShowAddSection(false); setEditingSection(null); }} onSuccess={handleSectionSuccess} sectionToEdit={editingSection} programId={selectedProgram?.program_id} programName={selectedProgram?.program_name} programAbbr={selectedProgram?.program_abbr} />}
-      
+      {assigningSection && <AddInstructor section={assigningSection} onClose={() => setAssigningSection(null)} onSuccess={() => { setAssigningSection(null); fetchSections(selectedProgram.program_id); }} />}
+
       {/* Mobile Program Picker */}
       {isMobile && (
         <div className="flex shrink-0 items-center gap-2">
@@ -512,6 +515,7 @@ function AProgSec() {
                                     <Button size="sm" variant="secondary" onClick={() => handleRestoreSection(sec)}><BiUndo className="text-base"/> Restore</Button>
                                   ) : (
                                     <>
+                                      <Button size="sm" variant="secondary" onClick={() => setAssigningSection(sec)}><BiUserCheck className="text-base"/> Instructors</Button>
                                       <Button size="sm" variant="secondary" onClick={() => { setEditingSection(sec); setShowAddSection(true); }}><BiPencil className="text-base"/> Edit</Button>
                                       <Button size="sm" variant="danger" onClick={() => handleArchiveSection(sec)}><BiTrash className="text-base"/> Archive</Button>
                                     </>

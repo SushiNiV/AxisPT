@@ -338,3 +338,69 @@ exports.getMyAssignedSections = async (req, res) => {
   if (!facultyId) throw new HttpError(403, 'No instructor record is linked to this account.');
   res.json({ success: true, data: await SectionModel.getByInstructor(facultyId) });
 };
+
+/** GET /section-assignments/:assignment_id/courses  The section's courses with their instructors. */
+exports.getAssignmentCourses = async (req, res) => {
+  const assignmentId = parseId(req.params.assignment_id);
+  if (!(await SectionModel.getById(assignmentId))) {
+    throw new HttpError(404, 'Section assignment not found.');
+  }
+  res.json({ success: true, data: await SectionModel.getSectionCourses(assignmentId) });
+};
+
+/** PUT /section-assignments/:assignment_id/faculty  Body: { courses: [{ courseId, lecture: [ids], laboratory: [ids] }] } */
+exports.setAssignmentFaculty = async (req, res) => {
+  const assignmentId = parseId(req.params.assignment_id);
+  const entries = Array.isArray(req.body?.courses) ? req.body.courses : [];
+  if (entries.length === 0) throw new HttpError(400, 'At least one course is required.');
+  if (!(await SectionModel.getById(assignmentId))) {
+    throw new HttpError(404, 'Section assignment not found.');
+  }
+
+  const offered = new Map(
+    (await SectionModel.getSectionCourses(assignmentId)).map((c) => [c.course_id, c])
+  );
+  const clean = entries.map((e) => ({
+    courseId: parseId(e?.courseId),
+    lecture: parseIdList(e?.lecture),
+    laboratory: parseIdList(e?.laboratory),
+  }));
+
+  for (const e of clean) {
+    const course = offered.get(e.courseId);
+    if (!course) throw new HttpError(400, 'One of the courses is not offered by this section.');
+    if (e.lecture.length > 1 || e.laboratory.length > 1) {
+      throw new HttpError(400, `${course.course_code}: only one lecture and one laboratory instructor are allowed.`);
+    }
+    if (e.laboratory.length > 0 && !(Number(course.lab_units) > 0)) {
+      throw new HttpError(400, `${course.course_code} has no laboratory component.`);
+    }
+    const eligible = new Set((course.eligible || []).map((f) => f.faculty_id));
+    if ([...e.lecture, ...e.laboratory].some((fid) => !eligible.has(fid))) {
+      throw new HttpError(400, `${course.course_code}: the instructor is not on this course's instructor list.`);
+    }
+  }
+
+  const wanted = [...new Set(clean.flatMap((e) => [...e.lecture, ...e.laboratory]))];
+  const found = await SectionModel.findActiveFacultyIds(wanted);
+  if (found.length !== wanted.length) {
+    throw new HttpError(400, 'One or more selected instructors do not exist or are inactive.');
+  }
+
+  const before = await SectionModel.getFacultyAssignments(assignmentId);
+  await withTransaction(async (client) => {
+    for (const e of clean) {
+      await SectionModel.replaceCourseFaculty(assignmentId, e.courseId, e, client);
+    }
+  });
+
+  await audit(req, {
+    tableName: 'section_course_faculty',
+    recordId: assignmentId,
+    action: 'SECTION_FACULTY_SET',
+    oldValues: { instructors: before.map((r) => ({ course_id: r.course_id, faculty_id: r.faculty_id, role: r.role })) },
+    newValues: { courses: clean },
+  });
+
+  res.json({ success: true, message: 'Instructors updated.' });
+};

@@ -6,7 +6,7 @@
  * want the request to wait.
  */
 const db = require('../../config/db');
-const { notify } = require('./notificationService');
+const { notify, notifyMany } = require('./notificationService'); // <-- Added notifyMany
 const { TYPES } = require('./notificationTypes');
 
 async function userIdForStudent(studentId) {
@@ -140,4 +140,46 @@ async function notifyProbationChanged(userId, status) {
   }
 }
 
-module.exports = { notifyGradesPosted, notifyIncompleteGrade, notifyAccountEvent, notifyProbationChanged };
+/**
+ * Tells all internal faculty that irregular/probationary students need 
+ * manual review for the new academic year.
+ */
+async function notifyRolloverReview(newYearId, oldYearId, yearLabel, reviewCount) {
+  try {
+    if (!reviewCount || reviewCount === 0) return;
+
+    const { rows } = await db.query(`
+      SELECT u.user_id 
+        FROM users u 
+        JOIN faculties f ON f.user_id = u.user_id 
+       WHERE u.is_active = true 
+         AND f.is_external = false
+    `);
+    
+    const facultyIds = rows.map(r => r.user_id);
+    if (facultyIds.length === 0) return;
+
+    await notifyMany(facultyIds, {
+      type: TYPES.ROLLOVER_REVIEW,
+      title: 'Action Required: Year-End Student Review',
+      body: `Academic Year ${yearLabel} is now active. ${reviewCount} irregular/probationary student(s) require manual section assignment.`,
+      data: {
+        action: 'REVIEW_ROLLOVER',
+        newYearId,
+        oldYearId
+      },
+      severity: 'warning',
+      dedupeKey: `rollover-review-${newYearId}`
+    });
+  } catch (err) {
+    console.error('[notifyRolloverReview]', err.message);
+  }
+}
+
+module.exports = { 
+  notifyGradesPosted, 
+  notifyIncompleteGrade, 
+  notifyAccountEvent, 
+  notifyProbationChanged,
+  notifyRolloverReview
+};

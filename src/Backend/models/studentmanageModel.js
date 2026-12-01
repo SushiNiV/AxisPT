@@ -2,24 +2,7 @@
 
 /**
  * StudentManageModel: data access for student records.
- *
- * A student spans several tables: users (login), students (core record),
- * student_pii, student_addresses, student_highschool, student_family,
- * student_family_members, student_achievements and student_education.
- * create() and update() share one input reader (`readStudentInput`) and one
- * section writer (`saveProfileSections`), so both accept the same field names.
- *
- * Field names: the frontend has used several spellings over time
- * (first_name / firstName, place_of_birth / birth_place, ...). Each canonical
- * field lists its accepted aliases once, in the *_FIELDS tables below.
- *
- * Update semantics: a field that is not sent is left unchanged; a field sent
- * blank is cleared (except NOT NULL columns, where blank means "unchanged").
- * A group of fields (address, high school, ...) is written only if at least
- * one of its values is non-blank.
- *
- * Every multi-table write runs in withTransaction. Rule violations are thrown
- * as HttpError; database errors are left to the controller to translate.
+ * ...
  */
 
 const bcrypt = require('bcrypt');
@@ -39,8 +22,6 @@ const isBlank = (value) => value === undefined || value === null || (typeof valu
 
 /**
  * First non-blank value among the aliases.
- * @returns {*} the value; null if an alias was sent but all were blank (clear it);
- *   undefined if no alias was sent at all (leave unchanged)
  */
 function pick(data, ...aliases) {
   let sent = false;
@@ -67,7 +48,6 @@ const cleanName = (label) => (value) => {
   if (value === null || value === undefined) return value;
   const s = String(value);
   if (!NAME_RE.test(s)) {
-    // Strip invalid characters and collapse multiple spaces
     return s.replace(/[^\p{L}\s.'-]/gu, '').replace(/\s{2,}/g, ' ');
   }
   return s.trim();
@@ -132,7 +112,6 @@ function parseYearLevel(value) {
 
 /**
  * Read a table of [column, aliases, parser?, options?] into { column: value }.
- * Unsent fields are omitted; blank fields are null (dropped when `notNull`).
  */
 function readFields(data, fields) {
   const out = {};
@@ -236,18 +215,16 @@ const ADDRESS_OUTPUT_KEYS = {
 };
 
 /**
- * Read a request body into normalised, validated sections. Used by create and update.
- * @param {object} data
- * @returns {object}
+ * Read a request body into normalised, validated sections.
  */
 function readStudentInput(data) {
   const accountStatus = pick(data, 'account_status', 'accountStatus');
   const studentNumber = pick(data, 'student_number', 'studentNumber');
   const schoolEmail = pick(data, 'school_email', 'email', 'personal_email');
+  const standing = pick(data, 'standing'); // <-- ADDED THIS
 
   const members = [];
   for (const { relation, prefix, isGuardian } of FAMILY_MEMBERS) {
-    // A member is only written when a first name (or a full name) was sent.
     const first = pick(data, `${prefix}_firstname`, `${prefix}FirstName`, `${prefix}_name`);
     if (isBlank(first)) continue;
     members.push({
@@ -268,6 +245,7 @@ function readStudentInput(data) {
     schoolEmail: schoolEmail,
     accountStatus: isBlank(accountStatus) ? undefined : parseBoolean(accountStatus, 'Account status'),
     birthDate: pick(data, 'birth_date', 'birthDate'),
+    standing: standing, // <-- ADDED THIS
     pii: readFields(data, PII_FIELDS),
     addresses: {
       Present: readFields(data, ADDRESS_FIELDS.Present),
@@ -284,10 +262,6 @@ function readStudentInput(data) {
 // SQL helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Insert a row, or update only the given columns if it already exists.
- * Table and column names come from the constant tables above, never from requests.
- */
 async function upsertPartial(client, table, conflictColumns, keyValues, values) {
   const valueColumns = Object.keys(values);
   const columns = [...Object.keys(keyValues), ...valueColumns];
@@ -310,9 +284,6 @@ class StudentManageModel {
   // Reading
   // -------------------------------------------------------------------------
 
-  /**
-   * @returns {Promise<{ year_id: number|null, current_sem: number|null }>}
-   */
   static async getActiveAcademicTerm(client = db) {
     const { rows } = await client.query(
       `SELECT ay.year_id, ay.current_sem
@@ -323,12 +294,6 @@ class StudentManageModel {
     return rows[0] || { year_id: null, current_sem: null };
   }
 
-  /**
-   * Paged student list with program, year level and section.
-   * @param {{ search?: string, programId?: number|null, includeArchived?: boolean,
-   *           limit?: number, offset?: number }} [options]
-   * @returns {Promise<object[]>}
-   */
   static async getMasterlist({
     search = '', programId = null, includeArchived = false, limit = 100, offset = 0,
   } = {}) {
@@ -360,6 +325,7 @@ class StudentManageModel {
          s.account_status,
          s.archived_at,
          s.archive_reason,
+         s.standing,
          p.last_name,
          p.first_name,
          p.middle_name,
@@ -378,7 +344,14 @@ class StudentManageModel {
          prog.program_id,
          prog.program_code,
          prog.program_abbr,
-         prog.program_name
+         prog.program_name,
+         -- ADDED: Fetch the latest probation status for the active year
+         (SELECT COALESCE(ss.probation_status, 'None')
+            FROM student_status ss
+           WHERE ss.student_id = s.student_id
+             AND ss.year_id = (SELECT year_id FROM academic_year WHERE is_active = true)
+           ORDER BY ss.semester_id NULLS LAST, ss.status_id DESC
+           LIMIT 1) AS academic_status
        FROM students s
        LEFT JOIN users u ON s.user_id = u.user_id
        LEFT JOIN student_pii p ON s.student_id = p.student_id
@@ -393,12 +366,8 @@ class StudentManageModel {
       values
     );
     return rows;
-  }
+}
 
-  /**
-   * Full student profile, flattened for the edit form.
-   * @returns {Promise<object|null>}
-   */
   static async getById(studentId) {
     const [main, addresses, members] = await Promise.all([
       db.query(
@@ -517,17 +486,6 @@ class StudentManageModel {
   // Create and update
   // -------------------------------------------------------------------------
 
-  /**
-   * Create a student: login account, student record, profile sections and the
-   * current enrolment, in one transaction.
-   *
-   * The initial password is `data.password_hash` when supplied (it is hashed
-   * here, so send plaintext), otherwise `axis-cpt-<lastname>`.
-   *
-   * @param {object} data  request body
-   * @returns {Promise<{ student_id: number, user_id: number }>}
-   * @throws {HttpError} 400 on invalid input; pg error 23505 on a duplicate student number
-   */
   static async create(data) {
     const input = readStudentInput(data);
     if (!input.studentNumber || !input.pii.first_name || !input.pii.last_name) {
@@ -571,13 +529,6 @@ class StudentManageModel {
     return created;
   }
 
-  /**
-   * Update a student. Fields not sent are left unchanged (see the file header).
-   * @param {number} studentId
-   * @param {object} data  request body
-   * @returns {Promise<{ userId: number }>}
-   * @throws {HttpError} 404 if the student does not exist; 400 on invalid input
-   */
   static async update(studentId, data) {
     const input = readStudentInput(data);
 
@@ -602,13 +553,20 @@ class StudentManageModel {
         );
       }
 
+      // ADDED STANDING TO THIS UPDATE QUERY
+      let cleanStanding = null;
+      if (input.standing) {
+        cleanStanding = input.standing === 'Irregular' ? 'Irregular' : 'Regular';
+      }
+
       await client.query(
         `UPDATE students
             SET birth_date = COALESCE($1, birth_date),
                 account_status = COALESCE($2, account_status),
+                standing = COALESCE($3::standing_type, standing),
                 updated_at = NOW()
-          WHERE student_id = $3`,
-        [input.birthDate ?? null, input.accountStatus ?? null, studentId]
+          WHERE student_id = $4`,
+        [input.birthDate ?? null, input.accountStatus ?? null, cleanStanding, studentId]
       );
 
       await this._saveProfileSections(client, studentId, input, { isNew: false });
@@ -618,11 +576,6 @@ class StudentManageModel {
     return { userId };
   }
 
-  /**
-   * Write the profile sections (PII, addresses, high school, family, members,
-   * achievements). Sections with nothing to write are skipped.
-   * @private
-   */
   static async _saveProfileSections(client, studentId, input, { isNew }) {
     if (Object.keys(input.pii).length > 0) {
       await upsertPartial(client, 'student_pii', ['student_id'], { student_id: studentId }, input.pii);
@@ -651,11 +604,6 @@ class StudentManageModel {
     }
   }
 
-  /**
-   * Replace one family member row. When no living/deceased status is sent, the
-   * previous value is kept (new students default to living).
-   * @private
-   */
   static async _replaceFamilyMember(client, studentId, member, { isNew }) {
     let isAlive = true;
     if (member.status === 'Living') isAlive = true;
@@ -688,12 +636,6 @@ class StudentManageModel {
   // Education (curriculum, year level, section)
   // -------------------------------------------------------------------------
 
-  /**
-   * An explicit curriculum is used as is. With only a program, keep the
-   * student's current curriculum when it belongs to that program; otherwise use
-   * the program's newest curriculum that has courses.
-   * @private
-   */
   static async _resolveCurriculumId(client, curriculumId, programId, studentId) {
     if (curriculumId) return curriculumId;
     if (!programId) return null;
@@ -718,7 +660,6 @@ class StudentManageModel {
     return rows[0]?.curriculum_id || null;
   }
 
-  /** @private */
   static async _findAssignmentForSection(client, sectionId, yearId, semesterId) {
     const { rows } = await client.query(
       `SELECT assignment_id, year_id, semester_id
@@ -741,11 +682,6 @@ class StudentManageModel {
     return rows[0]?.section_id ?? null;
   }
 
-  /**
-   * A section assignment must be for the same year level as the student.
-   * @private
-   * @throws {HttpError} 400 on mismatch
-   */
   static async _assertSectionMatchesYearLevel(client, assignmentId, yearLevel) {
     if (!assignmentId || !yearLevel) return;
     const { rows } = await client.query(
@@ -761,7 +697,6 @@ class StudentManageModel {
     }
   }
 
-  /** Insert the student's first (current) enrolment record. @private */
   static async _createEducation(client, studentId, data) {
     const term = await this.getActiveAcademicTerm(client);
     const curriculumId = await this._resolveCurriculumId(
@@ -793,12 +728,6 @@ class StudentManageModel {
     );
   }
 
-  /**
-   * Update the current enrolment. Sending `section_id` or `assignment_id` blank
-   * clears the student's section. Without a current row, the most recent one is
-   * revived.
-   * @private
-   */
   static async _updateEducation(client, studentId, data) {
     const yearLevel = parseYearLevel(pick(data, 'year_level', 'yearLevel'));
     const classification = pick(data, 'classification') ?? null;
@@ -835,7 +764,6 @@ class StudentManageModel {
         sectionYearId = assignment.year_id;
         sectionSemesterId = assignment.semester_id;
       }
-      // A blank section_id / assignment_id clears the section (assignmentId stays null).
     }
 
     const effectiveYearLevel = yearLevel || (await client.query(
@@ -868,7 +796,6 @@ class StudentManageModel {
     );
     if (updated.rowCount > 0) return;
 
-    // No current row: revive the most recent one (legacy archived students).
     const revived = await client.query(
       `UPDATE student_education SET ${assignments}, is_current = true
         WHERE education_id = (
@@ -885,19 +812,10 @@ class StudentManageModel {
     }
   }
 
-  /**
-   * Move many students to a year level and/or section in one statement.
-   * The section is looked up in the active academic term.
-   *
-   * @param {number[]} studentIds
-   * @param {{ yearLevel?: string|null, sectionId?: number|null }} changes
-   * @returns {Promise<number[]>} ids of the students that were updated
-   * @throws {HttpError} 400 if the section is not assigned in the active term or
-   *   its year level differs from the requested one
-   */
-  static async bulkUpdateEducation(studentIds, { yearLevel = null, sectionId = null } = {}) {
+    static async bulkUpdateEducation(studentIds, { yearLevel = null, sectionId = null } = {}) {
     let assignmentId = null;
 
+    // If they picked a section, we need to find the assignment for it
     if (sectionId) {
       const term = await this.getActiveAcademicTerm(db);
       const { rows } = await db.query(
@@ -919,14 +837,17 @@ class StudentManageModel {
       assignmentId = rows[0].assignment_id;
     }
 
+    // This update handles both scenarios:
+    // 1. Just changing the year level (assignment_id stays as is)
+    // 2. Assigning to a new section (assignment_id gets replaced)
     const { rows } = await db.query(
       `UPDATE student_education
-          SET year_level = COALESCE($1, year_level),
+          SET year_level = COALESCE($1::year_level, year_level),
               assignment_id = COALESCE($2, assignment_id),
               updated_at = NOW()
         WHERE student_id = ANY($3::int[]) AND is_current = true
         RETURNING student_id`,
-      [yearLevel ? String(yearLevel) : null, assignmentId, studentIds]
+      [yearLevel || null, assignmentId, studentIds]
     );
     return rows.map((r) => r.student_id);
   }
@@ -935,16 +856,7 @@ class StudentManageModel {
   // Status, archive, delete
   // -------------------------------------------------------------------------
 
-  /**
-   * Set a manual probation status (for the active term) and/or the standing.
-   * `probationStatus` "Automatic" removes the manual override.
-   *
-   * @param {number} studentId
-   * @param {{ probationStatus?: string, standing?: string, facultyId?: number|null }} changes
-   * @returns {Promise<{ studentUserId: number, before: object, after: object }>}
-   * @throws {HttpError} 404 if the student does not exist; 400 if there is no active term
-   */
-  static async updateStatus(studentId, { probationStatus, standing, facultyId = null }) {
+   static async updateStatus(studentId, { probationStatus, standing, facultyId = null }) {
     let result;
 
     await withTransaction(async (client) => {
@@ -958,15 +870,19 @@ class StudentManageModel {
       const term = await this.getActiveAcademicTerm(client);
       const termKnown = term.year_id != null && term.current_sem != null;
 
-      // Current manual probation override for this term, if any.
+      // 1. READ FIX: Find the exact semester row, or fall back to the year-level (NULL) row
       let currentProbation = 'Automatic';
       if (termKnown) {
         const { rows: statusRows } = await client.query(
           `SELECT probation_status, verified_by_id FROM student_status
-            WHERE student_id = $1 AND year_id = $2 AND semester_id = $3`,
+            WHERE student_id = $1 AND year_id = $2 
+              AND (semester_id = $3 OR semester_id IS NULL)
+            ORDER BY semester_id NULLS LAST
+            LIMIT 1`,
           [studentId, term.year_id, term.current_sem]
         );
         const row = statusRows[0];
+        // verified_by_id != null means it was manually set (not the 'Automatic' default)
         if (row && row.verified_by_id != null) currentProbation = row.probation_status || 'None';
       }
 
@@ -975,26 +891,37 @@ class StudentManageModel {
         if (!termKnown) throw new HttpError(400, 'There is no active academic term.');
 
         if (probationStatus === 'Automatic') {
-          // Keep the row (it may hold residency data); just drop the override.
+          // 2. CLEAR FIX: Clear the specific semester row OR the year-level (NULL) row
           await client.query(
             `UPDATE student_status
                 SET probation_status = NULL, verified_by_id = NULL,
                     verification_date = NULL, updated_at = NOW()
-              WHERE student_id = $1 AND year_id = $2 AND semester_id = $3`,
+              WHERE student_id = $1 AND year_id = $2 
+                AND (semester_id = $3 OR semester_id IS NULL)`,
             [studentId, term.year_id, term.current_sem]
           );
         } else {
-          await client.query(
-            `INSERT INTO student_status
-               (student_id, year_id, semester_id, probation_status, verified_by_id, verification_date)
-             VALUES ($1, $2, $3, $4::probation_status_type, $5, CURRENT_DATE)
-             ON CONFLICT (student_id, year_id, semester_id) DO UPDATE SET
-               probation_status  = EXCLUDED.probation_status,
-               verified_by_id    = EXCLUDED.verified_by_id,
-               verification_date = EXCLUDED.verification_date,
-               updated_at        = NOW()`,
-            [studentId, term.year_id, term.current_sem, probationStatus, facultyId]
+          // 3. WRITE FIX: Try updating the existing row (whether semester or NULL) first
+          const updated = await client.query(
+            `UPDATE student_status
+                SET probation_status  = $3::probation_status_type,
+                    verified_by_id    = $4,
+                    verification_date = CURRENT_DATE,
+                    updated_at        = NOW()
+              WHERE student_id = $1 AND year_id = $2
+              RETURNING status_id`,
+            [studentId, term.year_id, probationStatus, facultyId]
           );
+
+          // If no row existed at all for this year, insert a new one for the current semester
+          if (updated.rowCount === 0) {
+            await client.query(
+              `INSERT INTO student_status
+                 (student_id, year_id, semester_id, probation_status, verified_by_id, verification_date)
+               VALUES ($1, $2, $3, $4::probation_status_type, $5, CURRENT_DATE)`,
+              [studentId, term.year_id, term.current_sem, probationStatus, facultyId]
+            );
+          }
         }
         newProbation = probationStatus;
       }
@@ -1018,14 +945,6 @@ class StudentManageModel {
     return result;
   }
 
-  /**
-   * Archive a student and deactivate their login. The enrolment row is left
-   * current so the archived list can still show program, year level and section.
-   * @param {number} studentId
-   * @param {{ reason?: string|null }} [options]
-   * @returns {Promise<{ userId: number|null }>}
-   * @throws {HttpError} 404 if not found, 400 if already archived
-   */
   static async archive(studentId, { reason = null } = {}) {
     let userId;
 
@@ -1056,12 +975,6 @@ class StudentManageModel {
     return { userId };
   }
 
-  /**
-   * Restore an archived student and reactivate their login.
-   * @param {number} studentId
-   * @returns {Promise<{ userId: number|null }>}
-   * @throws {HttpError} 404 if not found, 400 if not archived
-   */
   static async unarchive(studentId) {
     let userId;
 
@@ -1092,16 +1005,6 @@ class StudentManageModel {
     return { userId };
   }
 
-  /**
-   * Permanently delete a student and everything attached to them.
-   *
-   * @deprecated Nothing in the cleaned controllers calls this (students are
-   * archived, not deleted). It does not remove rows other tables hold for the
-   * user (avatars, notifications, history), so it can fail on a foreign key.
-   * Remove it once a project-wide search shows no callers.
-   *
-   * @returns {Promise<boolean>} false if the student did not exist
-   */
   static async delete(studentId) {
     let deleted = false;
 
@@ -1113,7 +1016,6 @@ class StudentManageModel {
       if (rows.length === 0) return;
       const userId = rows[0].user_id;
 
-      // Children first.
       await client.query(
         'DELETE FROM grade_components WHERE grade_id IN (SELECT grade_id FROM grades WHERE student_id = $1)',
         [studentId]
@@ -1134,6 +1036,168 @@ class StudentManageModel {
     });
 
     return deleted;
+  }
+
+  // -------------------------------------------------------------------------
+  // Rollover Helpers
+  // -------------------------------------------------------------------------
+
+  static async getRolloverCandidates(currentYearId, client = db) {
+    const { rows } = await client.query(`
+      SELECT 
+        s.student_id, 
+        p.first_name, 
+        p.last_name,
+        edu.year_level,
+        edu.enrollment_status,
+        COALESCE(st.probation_status, 'None') AS probation_status,
+        s.standing
+      FROM student_education edu
+      JOIN students s ON s.student_id = edu.student_id
+      JOIN student_pii p ON p.student_id = s.student_id
+      LEFT JOIN LATERAL (
+        SELECT probation_status 
+        FROM student_status ss
+        WHERE ss.student_id = s.student_id
+        ORDER BY ss.status_id DESC
+        LIMIT 1
+      ) st ON true
+      WHERE edu.is_current = true 
+        AND edu.year_id = $1
+        AND s.archived_at IS NULL
+        AND s.account_status = true
+    `, [currentYearId]);
+
+    const regular = [];
+    const review = [];
+
+    for (const row of rows) {
+      // Auto-promote if Regular, no probation, and not a 4th year
+      if (row.standing === 'Regular' && row.probation_status === 'None' && parseInt(row.year_level) < 4) {
+        regular.push(row);
+      } else {
+        review.push(row);
+      }
+    }
+
+    return { regular, review };
+  }
+
+    static async executeRollover(studentIds, newYearId, newYearLevel = null, keepLevel = false, client = db) {
+    if (studentIds.length === 0) return 0;
+
+    const { rowCount } = await client.query(`
+      WITH OldEnrollments AS (
+        UPDATE student_education
+           SET is_current = false, updated_at = NOW()
+         WHERE student_id = ANY($1::int[]) 
+           AND is_current = true
+        RETURNING student_id, curriculum_id, classification, year_id, year_level
+      ),
+      StudentStarts AS (
+        SELECT 
+          se.student_id,
+          MIN(SPLIT_PART(ay_start.year_label, '-', 1)::int) AS start_year
+        FROM student_education se
+        JOIN academic_year ay_start ON ay_start.year_id = se.year_id
+        WHERE se.student_id = ANY($1::int[])
+        GROUP BY se.student_id
+      ),
+      NewEnrollments AS (
+        INSERT INTO student_education (
+          student_id, curriculum_id, year_id, semester_id, year_level, 
+          classification, enrollment_status, is_current, assignment_id
+        )
+        SELECT 
+          oe.student_id, 
+          oe.curriculum_id, 
+          $2, 
+          NULL, 
+          CASE 
+            WHEN $4::boolean THEN oe.year_level
+            ELSE COALESCE(
+              $3::year_level, 
+              LEAST(5, SPLIT_PART(ay_new.year_label, '-', 1)::int - ss.start_year + 1)::text::year_level
+            )
+          END,
+          oe.classification, 
+          'Enrolled', 
+          true, 
+          NULL 
+        FROM OldEnrollments oe
+        JOIN StudentStarts ss ON ss.student_id = oe.student_id
+        JOIN academic_year ay_new ON ay_new.year_id = $2
+        RETURNING student_id
+      ),
+      LatestStatuses AS (
+        SELECT DISTINCT ON (ss.student_id)
+          ss.student_id, 
+          ss.probation_status, 
+          ss.residency_status, 
+          ss.residency_year, 
+          ss.verified_by_id, 
+          ss.verification_date
+        FROM student_status ss
+        JOIN OldEnrollments oe ON oe.student_id = ss.student_id
+        ORDER BY ss.student_id, ss.status_id DESC
+      ),
+      FallbackStatuses AS (
+        SELECT 
+          s.student_id,
+          CASE 
+            WHEN s.standing = 'Irregular' THEN 'Warning'::probation_status_type 
+            ELSE 'None'::probation_status_type 
+          END AS probation_status
+        FROM students s
+        JOIN OldEnrollments oe ON oe.student_id = s.student_id
+        WHERE NOT EXISTS (
+          SELECT 1 FROM LatestStatuses ls WHERE ls.student_id = s.student_id
+        )
+      )
+      INSERT INTO student_status (
+        student_id, year_id, semester_id, probation_status, residency_status, residency_year, verified_by_id, verification_date
+      )
+      SELECT 
+        ls.student_id, 
+        $2, 
+        NULL::integer, 
+        ls.probation_status, 
+        ls.residency_status, 
+        ls.residency_year, 
+        ls.verified_by_id, 
+        ls.verification_date
+      FROM LatestStatuses ls
+      JOIN NewEnrollments ne ON ne.student_id = ls.student_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM student_status ss2 
+        WHERE ss2.student_id = ls.student_id 
+          AND ss2.year_id = $2 
+          AND ss2.semester_id IS NULL
+      )
+      
+      UNION ALL
+      
+      SELECT 
+        fs.student_id, 
+        $2, 
+        NULL::integer, 
+        fs.probation_status, 
+        NULL::residency_status_type, 
+        NULL::integer, 
+        NULL::integer, 
+        NULL::date
+      FROM FallbackStatuses fs
+      JOIN NewEnrollments ne ON ne.student_id = fs.student_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM student_status ss2 
+        WHERE ss2.student_id = fs.student_id 
+          AND ss2.year_id = $2 
+          AND ss2.semester_id IS NULL
+      )
+    `, [studentIds, newYearId, newYearLevel, keepLevel]);
+
+    console.log(`[rollover] keepLevel=${keepLevel} ids=${studentIds.length} statusRowsInserted=${rowCount}`);
+    return rowCount;
   }
 }
 

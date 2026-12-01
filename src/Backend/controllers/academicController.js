@@ -2,21 +2,13 @@
 
 /**
  * Academic controller: academic years (with the current semester) and curricula.
- *
- * Conventions (shared with the rest of the cleaned backend):
- *  - Success: { success: true, data } or { success: true, message }.
- *  - Failures are thrown as HttpError; Express 5 forwards rejected promises to
- *    the global error handler, so handlers have no try/catch.
- *  - Writes that depend on a check run in withTransaction behind an advisory
- *    lock; audit entries are written after commit.
- *  - Updates are partial: fields that are not sent are left unchanged.
- *
- * Academic years and curricula are never deleted: grades, enrolments and
- * sections reference them.
+ * ...
  */
 
 const AcademicYearModel = require('../models/acadyearModel');
 const CurriculumModel = require('../models/curriculumModel');
+const StudentManageModel = require('../models/studentmanageModel'); 
+const { notifyRolloverReview } = require('../services/notification/notificationEvents');
 const HttpError = require('../../utils/httpError');
 const { parseId } = require('../../utils/request');
 const { withTransaction } = require('../../utils/transaction');
@@ -26,7 +18,6 @@ const { audit } = require('../../utils/audit');
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Turn known Postgres constraint errors into client errors; rethrow anything else. */
 function translateDbError(error) {
   if (error?.code === '23503') {
     throw new HttpError(400, 'The selected program or semester does not exist.');
@@ -34,7 +25,6 @@ function translateDbError(error) {
   throw error;
 }
 
-/** Accepts true/false and the strings 'true'/'false'; anything else is rejected. */
 function parseActive(value) {
   if (typeof value === 'boolean') return value;
   if (value === 'true') return true;
@@ -42,14 +32,12 @@ function parseActive(value) {
   throw new HttpError(400, 'is_active must be true or false.');
 }
 
-/** A required, trimmed, non-empty string. */
 function parseRequiredText(value, message) {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) throw new HttpError(400, message);
   return text;
 }
 
-/** A semester id; null, '' and 0 mean "no semester". */
 const parseSemesterId = (value) => (value == null || value === '' || value === 0 ? null : parseId(value));
 
 function parseStartYear(value) {
@@ -60,14 +48,12 @@ function parseStartYear(value) {
   return year;
 }
 
-/** Fields of an academic year worth recording in the history log. */
 const yearSnapshot = (year) => ({
   year_label: year.year_label,
   is_active: year.is_active,
   current_sem: year.current_sem,
 });
 
-/** Fields of a curriculum worth recording in the history log. */
 const curriculumSnapshot = (curriculum) => ({
   program_id: curriculum.program_id,
   start_year: curriculum.start_year,
@@ -89,13 +75,11 @@ async function assertCurriculumFree(key, client, excludeId = null) {
 // Academic years
 // ---------------------------------------------------------------------------
 
-/** GET /academic-years */
 exports.getAcademicYears = async (req, res) => {
   const years = await AcademicYearModel.getAll();
   res.json({ success: true, data: years });
 };
 
-/** POST /academic-years  Creating an active year deactivates the others. */
 exports.addAcademicYear = async (req, res) => {
   const body = req.body ?? {};
   const input = {
@@ -122,11 +106,6 @@ exports.addAcademicYear = async (req, res) => {
   res.json({ success: true, message: 'Academic year created successfully.', data: year });
 };
 
-/**
- * PUT /academic-years/:year_id
- * The active year cannot be deactivated here: activate another year instead, so
- * the system is never left without an active year.
- */
 exports.updateAcademicYear = async (req, res) => {
   const yearId = parseId(req.params.year_id);
   const body = req.body ?? {};
@@ -148,10 +127,7 @@ exports.updateAcademicYear = async (req, res) => {
 
     if (changes.year_label !== undefined) await assertYearLabelFree(changes.year_label, client, yearId);
     if (changes.is_active === false && before.is_active) {
-      throw new HttpError(
-        400,
-        'Cannot deactivate the active academic year. Activate another year instead.'
-      );
+      throw new HttpError(400, 'Cannot deactivate the active academic year. Activate another year instead.');
     }
 
     after = await AcademicYearModel.update(yearId, changes, client);
@@ -168,7 +144,6 @@ exports.updateAcademicYear = async (req, res) => {
   res.json({ success: true, message: 'Academic year updated successfully.', data: after });
 };
 
-/** PUT /academic-years/:year_id/semester  Body: { current_sem } */
 exports.updateAcademicYearSemester = async (req, res) => {
   const yearId = parseId(req.params.year_id);
   const currentSem = parseId(req.body?.current_sem);
@@ -191,17 +166,40 @@ exports.updateAcademicYearSemester = async (req, res) => {
 
 /** PUT /academic-years/:year_id/activate  Makes this the only active year. */
 exports.activateAcademicYear = async (req, res) => {
+  console.log('🚨🚨 ACTIVATE ROUTE HIT! YEAR ID:', req.params.year_id);
+  
   const yearId = parseId(req.params.year_id);
 
   let before;
   let after;
+  let reviewCount = 0;
+
   await withTransaction(async (client) => {
     await AcademicYearModel.lockWrites(client);
 
     before = await AcademicYearModel.findById(yearId, client);
     if (!before) throw new HttpError(404, 'Academic year not found.');
 
+    // Find the currently active year BEFORE we switch to the new one
+    const activeYear = await AcademicYearModel.getActive(client);
+    
     after = await AcademicYearModel.setActive(yearId, client);
+
+    // --- ROLLOVER LOGIC ---
+    if (activeYear && activeYear.year_id !== yearId) {
+      const candidates = await StudentManageModel.getRolloverCandidates(activeYear.year_id, client);
+      
+      if (candidates.regular.length > 0) {
+        const regularIds = candidates.regular.map(s => s.student_id);
+        await StudentManageModel.executeRollover(regularIds, yearId, null, false, client);
+      }
+
+      if (candidates.review.length > 0) {
+        const reviewIds = candidates.review.map(s => s.student_id);
+        await StudentManageModel.executeRollover(reviewIds, yearId, null, true, client);
+      }
+      reviewCount = candidates.review.length;
+    }
   });
 
   await audit(req, {
@@ -212,6 +210,14 @@ exports.activateAcademicYear = async (req, res) => {
     newValues: { is_active: true },
   });
 
+  console.log('--- ACTIVATION DEBUG ---');
+  console.log('reviewCount:', reviewCount);
+  console.log('------------------------');
+
+  if (reviewCount > 0) {
+    notifyRolloverReview(yearId, before.year_id, after.year_label, reviewCount);
+  }
+
   res.json({ success: true, message: 'Academic year activated successfully.', data: after });
 };
 
@@ -219,13 +225,11 @@ exports.activateAcademicYear = async (req, res) => {
 // Curricula
 // ---------------------------------------------------------------------------
 
-/** GET /curricula */
 exports.getCurricula = async (req, res) => {
   const curricula = await CurriculumModel.getAll();
   res.json({ success: true, data: curricula });
 };
 
-/** POST /curricula  Creating an active curriculum deactivates the program's others. */
 exports.addCurriculum = async (req, res) => {
   const body = req.body ?? {};
   if (!body.program_id || !body.start_year || !body.version_name) {
@@ -257,7 +261,6 @@ exports.addCurriculum = async (req, res) => {
   res.json({ success: true, message: 'Curriculum created successfully.', data: curriculum });
 };
 
-/** PUT /curricula/:curriculum_id  Fields that are not sent are left unchanged. */
 exports.updateCurriculum = async (req, res) => {
   const curriculumId = parseId(req.params.curriculum_id);
   const body = req.body ?? {};

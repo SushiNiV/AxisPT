@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BiSearch, BiPlus, BiX, BiPencil, BiTrash, BiChevronDown, BiErrorCircle } from 'react-icons/bi';
+import { BiSearch, BiPlus, BiX, BiPencil, BiTrash, BiChevronDown, BiErrorCircle, BiUserCheck } from 'react-icons/bi';
 import useMediaQuery from '../../../Components/useMediaQuery';
 import Filter from '../../../Components/shared/Filter';
 import ConfirmationModal from '../../../Components/shared/ConfirmationModal';
 import AddCourse from '../../AComponents/AddModals/AddCourse';
+import AddCourseInstructor from '../../AComponents/AddModals/AddCourseInstructor';
 import Button from '../../../Components/ui/Button';
 import Badge from '../../../Components/ui/Badge';
 import EmptyState from '../../../Components/ui/Emptystate';
@@ -25,7 +26,8 @@ function ACourses() {
   const [searchTerm, setSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [showAddCourse, setShowAddCourse] = useState(false);
+  const [showAddCourse, setShowAddCourse] = useState(false);  
+  const [instructorCourse, setInstructorCourse] = useState(null);
   const [editingCourse, setEditingCourse] = useState(null);
   const [confirmState, setConfirmState] = useState({ isOpen: false });
 
@@ -248,6 +250,7 @@ function ACourses() {
     <div className="ax flex h-full min-h-0 flex-col gap-3 pb-4 relative">
       <ConfirmationModal {...confirmState} onConfirm={confirmState.onConfirm} onCancel={confirmState.onCancel} />
       {showAddCourse && <AddCourse onClose={() => { setShowAddCourse(false); setEditingCourse(null); }} onSuccess={handleAddSuccess} courseToEdit={editingCourse} />}
+      {instructorCourse && <AddCourseInstructor course={instructorCourse} onClose={() => setInstructorCourse(null)} onSuccess={() => { setInstructorCourse(null); fetchCourses(); }} />}
 
       {/* Toolbar */}
       <div className="flex shrink-0 items-center gap-2">
@@ -380,6 +383,7 @@ function ACourses() {
                         {isAdmin && (
                           <td className="py-2 pl-3 pr-3 text-right">
                             <div className="flex items-center justify-end gap-2">
+                              <Button size="sm" variant="secondary" onClick={() => setInstructorCourse(course)}><BiUserCheck className="text-base"/> Instructors</Button>
                               <Button size="sm" variant="secondary" onClick={() => handleEdit(course)}><BiPencil className="text-base"/> Edit</Button>
                               <Button size="sm" variant="danger" onClick={() => handleDelete(course)}><BiTrash className="text-base"/> Archive</Button>
                             </div>

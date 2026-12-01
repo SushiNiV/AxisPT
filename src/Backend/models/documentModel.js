@@ -82,6 +82,10 @@ const shortName = (f) => `${f.last_name}${f.first_name ? `, ${f.first_name.charA
 
 function formatCourseFaculty(lecture, laboratory) {
   if (lecture.length && laboratory.length) {
+    const same =
+      lecture.length === laboratory.length &&
+      [...lecture].sort().join('|') === [...laboratory].sort().join('|');
+    if (same) return lecture.join('; ');
     return `Lec: ${lecture.join('; ')} / Lab: ${laboratory.join('; ')}`;
   }
   if (laboratory.length) return `Lab: ${laboratory.join('; ')}`;
@@ -220,7 +224,6 @@ class DocumentModel {
 
     const context = await this._findEnrolmentContext(studentId, period);
     if (!context) return null;
-    if (period?.yearLevel || period?.semesterId) context.assignment_id = null;
     return this._buildTermGradeDocument(student, context);
   }
 
@@ -266,6 +269,7 @@ class DocumentModel {
 
     if (period?.yearLevel) context.year_level = period.yearLevel;
     if (period?.semesterId) context.semester_id = period.semesterId;
+    context.assignment_id = null; 
 
     const [semester, activeYear] = await Promise.all([
       db.query('SELECT semester_label FROM semester WHERE semester_id = $1', [context.semester_id]),

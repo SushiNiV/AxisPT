@@ -26,6 +26,14 @@ const parsePrerequisiteIds = (value) => [
   ),
 ];
 
+const parseIdList = (value) => [
+  ...new Set(
+    (Array.isArray(value) ? value : String(value ?? '').split(','))
+      .map((v) => Number.parseInt(v, 10))
+      .filter(Number.isInteger)
+  ),
+];
+
 /** Validate and normalize the body shared by create and update. */
 function parseCourseBody(body = {}) {
   const { course_code, course_name, lec_units, lab_units, course_desc, grading_scheme, prerequisites, assignments } = body;
@@ -49,6 +57,7 @@ function parseCourseBody(body = {}) {
     course_desc: course_desc || null,
     grading_scheme: grading_scheme || null,
     prerequisites: parsePrerequisiteIds(prerequisites),
+    instructors: parseIdList(body.instructors),
     assignments: list.map((a) => ({ ...a, curriculum_id: Number(a.curriculum_id) })),
   };
 }
@@ -81,7 +90,7 @@ exports.addCourse = async (req, res) => {
   try {
     course = await withTransaction(async (client) => {
       const created = await CourseModel.create({ ...data, is_active: true }, client);
-      await CourseModel.replacePrerequisites(created.course_id, data.prerequisites, client);
+      await CourseModel.replaceInstructors(created.course_id, data.instructors, client);
       for (const a of data.assignments) {
         await CourseModel.addToCurriculum(a.curriculum_id, created.course_id, a.year_level, a.semester_id, client);
       }
@@ -112,7 +121,7 @@ exports.updateCourse = async (req, res) => {
 
   // Fields the client did not send keep their current value (they used to be wiped).
   const sent = req.body ?? {};
-  for (const field of ['lec_units', 'lab_units', 'course_desc', 'grading_scheme', 'prerequisites']) {
+  for (const field of ['lec_units', 'lab_units', 'course_desc', 'grading_scheme', 'prerequisites', 'instructors']) {
     if (sent[field] === undefined) data[field] = before[field];
   }
 
@@ -121,11 +130,22 @@ exports.updateCourse = async (req, res) => {
     if (clash && clash.course_id !== id) throw new HttpError(400, 'Course code already exists.');
   }
 
+  // An instructor can't be taken off a course while a current-term section still uses them.
+  const removed = (before.instructors || []).filter((fid) => !data.instructors.includes(fid));
+  if (removed.length > 0) {
+    const inUse = await CourseModel.findCurrentAssignmentsOf(id, removed);
+    if (inUse.length > 0) {
+      const list = inUse.map((r) => `${r.instructor} (${r.section_name})`).join(', ');
+      throw new HttpError(409, `Reassign these sections first: ${list}.`);
+    }
+  }
+
   try {
     // One transaction: a failure can no longer leave the course without its assignments.
     await withTransaction(async (client) => {
       await CourseModel.update(id, data, client);
       await CourseModel.replacePrerequisites(id, data.prerequisites, client);
+      await CourseModel.replaceInstructors(id, data.instructors, client);
       if (data.assignments.length > 0) await CourseModel.replaceAssignments(id, data.assignments, client);
     });
   } catch (err) {

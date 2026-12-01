@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { BiPencil, BiTrash, BiX, BiPrinter } from 'react-icons/bi';
 import ConfirmationModal from '../shared/ConfirmationModal';
 import Button from '../ui/Button'; 
+import Dropdown from '../shared/Dropdown'; // <-- Import your Dropdown
 
 const yearSuffix = (y) =>
   y === '1' ? 'st' : y === '2' ? 'nd' : y === '3' ? 'rd' : 'th';
@@ -64,14 +65,18 @@ const BulkAction = ({
       return;
     }
     const token = sessionStorage.getItem('token') || localStorage.getItem('token');
-    fetch(`${process.env.REACT_APP_API_URL}/admin/sections/by-program/${programId}`, {
+    // Note: we pass the yearLevel so we only get sections for that year if one is selected
+    let url = `${process.env.REACT_APP_API_URL}/admin/sections/by-program/${programId}`;
+    if (yearLevel) url += `?yearLevel=${yearLevel}`;
+
+    fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => r.json())
       .then((data) => {
         if (data.success) setSections(data.data);
       });
-  }, [programId]);
+  }, [programId, yearLevel]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -111,6 +116,14 @@ const BulkAction = ({
     setConfirmState((s) => ({ ...s, loading: true }));
     try {
       const token = sessionStorage.getItem('token') || localStorage.getItem('token');
+      
+      // We need to find the assignment_id for the selected section
+      let assignmentId = null;
+      if (sectionId) {
+        const picked = sections.find((s) => String(s.section_id) === String(sectionId));
+        assignmentId = picked?.assignment_id;
+      }
+
       const response = await fetch(`${process.env.REACT_APP_API_URL}/admin/students/batch-update`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -125,10 +138,7 @@ const BulkAction = ({
       closeConfirm();
       
       if (data.success) {
-        // Trigger refresh in parent IMMEDIATELY
         onSuccess?.(data.message); 
-        
-        // Then show the success modal
         showSuccess('Students Updated', data.message || `Successfully updated ${studentIds.length} student(s).`);
       } else {
         setErrorState({
@@ -151,8 +161,26 @@ const BulkAction = ({
 
   const portalTarget = document.getElementById('portal-root') || document.body;
 
-  // Shared class for standard inputs
-  const inputClass = "h-10 w-full rounded-ctl border-0 bg-surface-2 px-3 text-sm text-ink focus-visible:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-60";
+  const programOptions = [
+    { value: '', label: 'Select program' },
+    ...programs.map((p) => ({ value: p.program_id, label: p.program_abbr || p.program_name }))
+  ];
+
+  const sectionOptions = [
+    { value: '', label: 'No change' },
+    ...sections.map((sec) => ({ 
+      value: sec.section_id, 
+      label: `${sec.section_name} (${sec.semester_label}, Y${sec.year_level})` 
+    }))
+  ];
+
+  const yearLevelOptions = [
+    { value: '', label: 'No change' },
+    { value: '1', label: '1st Year' },
+    { value: '2', label: '2nd Year' },
+    { value: '3', label: '3rd Year' },
+    { value: '4', label: '4th Year' },
+  ];
 
   return createPortal(
     <>
@@ -252,56 +280,39 @@ const BulkAction = ({
                 <h4 className="text-sm font-semibold text-ink">Academic Placement</h4>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-ink-2">Year level</span>
-                    <select
+                    <Dropdown
+                      options={yearLevelOptions}
                       value={yearLevel}
-                      onChange={(e) => setYearLevel(e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="">No change</option>
-                      <option value="1">1st Year</option>
-                      <option value="2">2nd Year</option>
-                      <option value="3">3rd Year</option>
-                      <option value="4">4th Year</option>
-                    </select>
-                  </label>
+                      onChange={(val) => setYearLevel(val)}
+                      placeholder="No change"
+                    />
+                  </div>
 
-                  <label className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-ink-2">
                       Program <span className="text-ink-3">(to pick a section)</span>
                     </span>
-                    <select
+                    <Dropdown
+                      options={programOptions}
                       value={programId}
-                      onChange={(e) => setProgramId(e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="">Select program</option>
-                      {programs.map((p) => (
-                        <option key={p.program_id} value={p.program_id}>
-                          {p.program_abbr || p.program_name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onChange={(val) => setProgramId(val)}
+                      placeholder="Select program"
+                    />
+                  </div>
                 </div>
 
-                <label className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-1.5">
                   <span className="text-xs font-medium text-ink-2">Section</span>
-                  <select
+                  <Dropdown
+                    options={sectionOptions}
                     value={sectionId}
-                    onChange={(e) => setSectionId(e.target.value)}
+                    onChange={(val) => setSectionId(val)}
+                    placeholder="No change"
                     disabled={!programId}
-                    className={inputClass}
-                  >
-                    <option value="">No change</option>
-                    {sections.map((sec) => (
-                      <option key={sec.section_id} value={sec.section_id}>
-                        {sec.section_name} ({sec.semester_label}, Y{sec.year_level})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  />
+                </div>
               </section>
             </div>
 

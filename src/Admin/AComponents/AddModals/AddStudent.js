@@ -355,8 +355,8 @@ const AddStudent = ({ onClose, onSuccess, studentToEdit = null, initialData = nu
                     <TextField label="Religion" name="religion" value={formData.religion} onChange={handleChange} />
                     <TextField label="Nationality" name="nationality" value={formData.nationality} onChange={handleChange} />
                     <TextField label="Language / Dialect" name="language" value={formData.language} onChange={handleChange} />
-                    <TextField label="Height (cm)" name="height" value={formData.height} onChange={handleChange} placeholder="e.g. 170" />
-                    <TextField label="Weight (kg)" name="weight" value={formData.weight} onChange={handleChange} placeholder="e.g. 65" />
+                    <TextField label="Height (ft)" name="height" value={formData.height} onChange={handleChange} placeholder="e.g. 170" />
+                    <TextField label="Weight (lbs)" name="weight" value={formData.weight} onChange={handleChange} placeholder="e.g. 65" />
                     <TextField label="Visual Problem" name="visualProblems" value={formData.visualProblems} onChange={handleChange} placeholder="e.g. N/A or Glasses" />
                   </div>
                 </div>

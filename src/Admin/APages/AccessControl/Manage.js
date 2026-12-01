@@ -80,7 +80,7 @@ function AManage() {
     setError(null);
     try {
       const token = sessionStorage.getItem('token') || localStorage.getItem('token');
-      const response = await fetch(`${process.env.REACT_APP_API_URL}/admin/faculties`, {
+      const response = await fetch(`${process.env.REACT_APP_API_URL}/admin/faculties?type=all`,  {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       const data = await response.json();
@@ -334,6 +334,7 @@ function AManage() {
                       <span className="mt-1 flex gap-1.5">
                         <Badge tone="neutral">{formatRoleName(user.role_id)}</Badge>
                         {user.designation_name && <Badge tone="neutral">{user.designation_name}</Badge>}
+                        {user.is_external && <Badge tone="neutral">External</Badge>}
                       </span>
                     </span>
                     <BiChevronRight className="shrink-0 text-xl text-ink-3" />
@@ -367,7 +368,7 @@ function AManage() {
                           </div>
                         </div>
                       </td>
-                      
+                      <td className="px-3 py-3 text-ink-2">{user.designation_name || '—'}</td>
                       <td className="px-3 py-3 text-ink-2"><Badge tone="neutral">{formatRoleName(user.role_id)}</Badge></td>
                       <td className="px-3 py-3 text-ink-2">{user.designation_name || '—'}</td>
                       <td className="px-3 py-3 text-ink-2">{user.email || '—'}</td>

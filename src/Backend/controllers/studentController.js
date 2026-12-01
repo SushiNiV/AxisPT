@@ -91,7 +91,7 @@ function withStanding(student, standingMap) {
 // Handlers: reading
 // ---------------------------------------------------------------------------
 
-/** GET /students?search=&programId=&limit=&offset=&includeArchived= */
+
 exports.getStudentMasterlist = async (req, res) => {
   const { search, programId, limit, offset, includeArchived } = req.query;
 
@@ -103,8 +103,8 @@ exports.getStudentMasterlist = async (req, res) => {
     offset: parseIntInRange(offset, { name: 'offset', min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
   });
 
-  const standingMap = await GradeManageModel.getAcademicStandingMap(masterlist.map((s) => s.student_id));
-  res.json({ success: true, data: masterlist.map((s) => withStanding(s, standingMap)) });
+  // Removed getAcademicStandingMap. We now trust the `academic_status` from the DB.
+  res.json({ success: true, data: masterlist });
 };
 
 /** GET /students/:id */
@@ -354,3 +354,25 @@ exports.deleteStudentsBulk = async (req, res) => {
     data: { archived, failures },
   });
 };
+
+/** GET /students/rollover-review?oldYearId=1 */
+exports.getRolloverReview = async (req, res) => {
+  const oldYearId = parseId(req.query.oldYearId);
+  const candidates = await StudentManageModel.getRolloverCandidates(oldYearId);
+  
+  res.json({ success: true, data: candidates.review });
+};
+
+/** POST /students/rollover-execute  Body: { studentIds, newYearId } */
+exports.executeManualRollover = async (req, res) => {
+  const { studentIds, newYearId } = req.body;
+  
+  if (!Array.isArray(studentIds) || !newYearId) {
+    throw new HttpError(400, 'studentIds array and newYearId are required.');
+  }
+
+  const promotedCount = await StudentManageModel.executeRollover(studentIds, parseId(newYearId));
+
+  res.json({ success: true, message: `${promotedCount} students promoted.` });
+};
+

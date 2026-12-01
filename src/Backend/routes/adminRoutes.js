@@ -88,6 +88,9 @@ router.post('/academic-years', ...adminOnly, academicController.addAcademicYear)
 router.put('/academic-years/:year_id/semester', ...adminOnly, academicController.updateAcademicYearSemester);
 router.put('/academic-years/:year_id/activate', ...adminOnly, academicController.activateAcademicYear);
 router.put('/academic-years/:year_id', ...adminOnly, academicController.updateAcademicYear);
+router.get('/students/rollover-review', ...staff, studentController.getRolloverReview);
+router.post('/students/rollover-execute', ...staff, studentController.executeManualRollover);
+
 
 // ---------- Curricula (admin) ----------
 router.get('/curricula', ...adminOnly, academicController.getCurricula);
@@ -115,12 +118,17 @@ router.get('/sections/active', ...staff, sectionController.getActiveSectionsByPr
 router.get('/sections/all', ...staff, sectionController.getAllSectionsByProgram);
 router.get('/sections/by-program/:programId', ...staff, sectionController.getSectionsByProgramId);
 router.get('/sections/archived', ...adminOnly, sectionController.getArchivedSections);
-router.post('/section-assignments', ...adminOnly, sectionController.addSectionAssignment);
-router.put('/section-assignments/:assignment_id', ...adminOnly, sectionController.updateSectionAssignment);
-router.delete('/section-assignments/:assignment_id', ...adminOnly, sectionController.deleteSectionAssignment);
+router.get('/section-assignments/:assignment_id/courses', ...staff, sectionController.getAssignmentCourses);
 router.get('/section-assignments/:assignment_id/faculty', ...staff, sectionController.getAssignmentFaculty);
+
 router.put('/section-assignments/:assignment_id/courses/:courseId/faculty', ...adminOnly, sectionController.setCourseFaculty);
+router.put('/section-assignments/:assignment_id', ...adminOnly, sectionController.updateSectionAssignment);
+router.put('/section-assignments/:assignment_id/faculty', ...adminOnly, sectionController.setAssignmentFaculty);
+
 router.post('/section-assignments/:assignment_id/restore', ...adminOnly, sectionController.restoreSectionAssignment);
+router.post('/section-assignments', ...adminOnly, sectionController.addSectionAssignment);
+
+router.delete('/section-assignments/:assignment_id', ...adminOnly, sectionController.deleteSectionAssignment);
 
 // ---------- History (admin) ----------
 router.get('/history', ...adminOnly, historyController.getHistory);

@@ -132,11 +132,13 @@ function Masterlist() {
   const [selectedProgram, setSelectedProgram] = useState("");
   const [selectedYearLevel, setSelectedYearLevel] = useState("");
   const [selectedStatus, setSelectedStatus] = useState("");
+  const [selectedStanding, setSelectedStanding] = useState(""); // <-- ADDED
   const [selectedSection, setSelectedSection] = useState("");
   const [tempSection, setTempSection] = useState("");
   const [tempProgram, setTempProgram] = useState("");
   const [tempYearLevel, setTempYearLevel] = useState("");
   const [tempStatus, setTempStatus] = useState("");
+  const [tempStanding, setTempStanding] = useState(""); // <-- ADDED
  
   const [programOptions, setProgramOptions] = useState([]);
   const [yearLevelOptions] = useState(["1st Year", "2nd Year", "3rd Year", "4th Year"]);
@@ -149,6 +151,8 @@ function Masterlist() {
     ? focusParam.split(',').map(Number).filter(Number.isInteger)
     : null;
   const appliedFocus = useRef(null);
+
+
 
   useEffect(() => {
     if (!focusParam || loading || appliedFocus.current === focusParam) return;
@@ -167,7 +171,7 @@ function Masterlist() {
   };
 
   const hasActiveFilters =
-    selectedProgram !== "" || selectedYearLevel !== "" || selectedSection !== "" || selectedStatus !== "";
+    selectedProgram !== "" || selectedYearLevel !== "" || selectedSection !== "" || selectedStatus !== "" || selectedStanding !== "";
  
   const archiveSelectionRef = useRef({ category: '', other: '' });
   
@@ -180,8 +184,9 @@ function Masterlist() {
       setTempYearLevel(selectedYearLevel);
       setTempSection(selectedSection);
       setTempStatus(selectedStatus);
+      setTempStanding(selectedStanding); // <-- ADDED
     }
-  }, [isFilterOpen, selectedProgram, selectedYearLevel, selectedSection, selectedStatus]);
+  }, [isFilterOpen, selectedProgram, selectedYearLevel, selectedSection, selectedStatus, selectedStanding]);
 
   const fetchPrograms = useCallback(async () => {
     try {
@@ -274,6 +279,7 @@ function Masterlist() {
     { name: "yearLevel", label: "Year level", value: tempYearLevel, options: yearLevelOptions, placeholder: "All year levels" },
     { name: "section", label: "Section", value: tempSection, options: sectionOptions, placeholder: "All sections" },
     { name: "status", label: "Probation status", value: tempStatus, options: statusOptions, placeholder: "All statuses" },
+    { name: "standing", label: "Standing", value: tempStanding, options: ["Regular", "Irregular"], placeholder: "All standings" } // <-- ADDED
   ];
 
   const handleFilterChange = (name, value) => {
@@ -281,6 +287,7 @@ function Masterlist() {
     else if (name === "yearLevel") setTempYearLevel(value);
     else if (name === "section") setTempSection(value);
     else if (name === "status") setTempStatus(value);
+    else if (name === "standing") setTempStanding(value); // <-- ADDED
   };
 
   const resetFilters = () => {
@@ -288,10 +295,12 @@ function Masterlist() {
     setTempYearLevel("");
     setTempSection("");
     setTempStatus("");
+    setTempStanding(""); // <-- ADDED
     setSelectedProgram("");
     setSelectedYearLevel("");
     setSelectedSection("");
     setSelectedStatus("");
+    setSelectedStanding(""); // <-- ADDED
     setIsFilterOpen(false);
     setCurrentPage(1);
   };
@@ -301,6 +310,7 @@ function Masterlist() {
     setSelectedYearLevel(tempYearLevel);
     setSelectedSection(tempSection);
     setSelectedStatus(tempStatus);
+    setSelectedStanding(tempStanding); // <-- ADDED
     setIsFilterOpen(false);
     setCurrentPage(1);
   };
@@ -321,8 +331,9 @@ function Masterlist() {
     const matchesYearLevel =
       !selectedYearLevel || std.year_level?.toString() === selectedYearLevel.charAt(0);
     const matchesSection = !selectedSection || std.section_name === selectedSection;
+    const matchesStanding = !selectedStanding || std.standing === selectedStanding; // <-- ADDED
     const matchesFocus = !focusIds || focusIds.includes(std.student_id);
-    return matchesSearch && matchesProgram && matchesYearLevel && matchesSection && matchesFocus;
+    return matchesSearch && matchesProgram && matchesYearLevel && matchesSection && matchesStanding && matchesFocus;
   };
  
   // Everything except the probation filter: the status chips count from this set.
@@ -360,6 +371,7 @@ function Masterlist() {
   const clearProgram = () => { setSelectedProgram(''); setTempProgram(''); setCurrentPage(1); };
   const clearYear = () => { setSelectedYearLevel(''); setTempYearLevel(''); setCurrentPage(1); };
   const clearSection = () => { setSelectedSection(''); setTempSection(''); setCurrentPage(1); };
+  const clearStanding = () => { setSelectedStanding(''); setTempStanding(''); setCurrentPage(1); }; // <-- ADDED
 
   const handleSearch = (e) => {
     setSearchTerm(e.target.value);
@@ -695,6 +707,7 @@ function Masterlist() {
  
   return (
     <div className="InnerContainer ArchiveLayout">
+
       {showAddStudent && (
         <AddStudent
           isOpen={showAddStudent}
@@ -849,12 +862,13 @@ function Masterlist() {
           </div>
         )}
 
-        {(selectedProgram || selectedYearLevel || selectedSection) && (
+        {(selectedProgram || selectedYearLevel || selectedSection || selectedStanding) && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 text-sm">
             <span className="text-ink-2">Filtered by</span>
             {selectedProgram && <FilterTag onRemove={clearProgram}>{programLabel}</FilterTag>}
             {selectedYearLevel && <FilterTag onRemove={clearYear}>{selectedYearLevel}</FilterTag>}
             {selectedSection && <FilterTag onRemove={clearSection}>{selectedSection}</FilterTag>}
+            {selectedStanding && <FilterTag onRemove={clearStanding}>{selectedStanding}</FilterTag>} {/* <-- ADDED */}
             <button type="button" onClick={resetFilters} className="font-medium text-brand-ink hover:underline">
               Clear all
             </button>
@@ -1108,8 +1122,6 @@ function Masterlist() {
           </div>
         )}
       </BottomSheet>
- 
-      
     </div>
   );
 }

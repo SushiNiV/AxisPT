@@ -45,11 +45,12 @@ class CourseModel {
     const course = rows[0];
     if (!course) return null;
 
-    const [prerequisites, assignments] = await Promise.all([
+    const [prerequisites, assignments, instructors] = await Promise.all([
       CourseModel.getPrerequisiteIds(courseId),
       CourseModel.getAssignments(courseId),
+      CourseModel.getInstructorIds(courseId),
     ]);
-    return { ...course, prerequisites, assignments };
+    return { ...course, prerequisites, assignments, instructors };
   }
 
   static async getAssignments(courseId) {
@@ -169,6 +170,41 @@ class CourseModel {
     for (const a of assignments) {
       await CourseModel.addToCurriculum(a.curriculum_id, courseId, a.year_level, a.semester_id, client);
     }
+  }
+
+    static async getInstructorIds(courseId, client = db) {
+    const { rows } = await client.query(
+      'SELECT faculty_id FROM course_instructors WHERE course_id = $1 ORDER BY faculty_id',
+      [courseId]
+    );
+    return rows.map((r) => r.faculty_id);
+  }
+
+  static async replaceInstructors(courseId, facultyIds, client = db) {
+    const ids = [...new Set(facultyIds.map(Number))].filter(Number.isInteger);
+    await client.query('DELETE FROM course_instructors WHERE course_id = $1', [courseId]);
+    if (ids.length > 0) {
+      await client.query(
+        'INSERT INTO course_instructors (course_id, faculty_id) SELECT $1, UNNEST($2::int[])',
+        [courseId, ids]
+      );
+    }
+  }
+
+  /** Current-term sections where these instructors still teach this course. */
+  static async findCurrentAssignmentsOf(courseId, facultyIds, client = db) {
+    const { rows } = await client.query(
+      `SELECT s.section_name, f.last_name || ', ' || f.first_name AS instructor
+         FROM section_course_faculty scf
+         JOIN section_assignments sa ON sa.assignment_id = scf.assignment_id AND sa.is_active = true
+         JOIN academic_year ay ON ay.year_id = sa.year_id AND ay.is_active = true
+                              AND sa.semester_id = ay.current_sem
+         JOIN sections s ON s.section_id = sa.section_id
+         JOIN faculties f ON f.faculty_id = scf.faculty_id
+        WHERE scf.course_id = $1 AND scf.faculty_id = ANY($2::int[])`,
+      [courseId, facultyIds]
+    );
+    return rows;
   }
 }
 
