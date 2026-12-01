@@ -1082,17 +1082,19 @@ class StudentManageModel {
 
     return { regular, review };
   }
-
-    static async executeRollover(studentIds, newYearId, newYearLevel = null, keepLevel = false, client = db) {
+    static async executeRollover(studentIds, newYearId, newYearLevel = null, keepLevel = false, targetSemesterId = null, client = db) {
     if (studentIds.length === 0) return 0;
 
     const { rowCount } = await client.query(`
-      WITH OldEnrollments AS (
+      WITH InputStudents AS (
+        SELECT unnest($1::int[]) AS student_id
+      ),
+      OldEnrollments AS (
         UPDATE student_education
            SET is_current = false, updated_at = NOW()
-         WHERE student_id = ANY($1::int[]) 
+         WHERE student_id IN (SELECT student_id FROM InputStudents)
            AND is_current = true
-        RETURNING student_id, curriculum_id, classification, year_id, year_level
+        RETURNING student_id, curriculum_id, classification, year_id, assignment_id, semester_id, year_level
       ),
       StudentStarts AS (
         SELECT 
@@ -1100,7 +1102,7 @@ class StudentManageModel {
           MIN(SPLIT_PART(ay_start.year_label, '-', 1)::int) AS start_year
         FROM student_education se
         JOIN academic_year ay_start ON ay_start.year_id = se.year_id
-        WHERE se.student_id = ANY($1::int[])
+        WHERE se.student_id IN (SELECT student_id FROM InputStudents)
         GROUP BY se.student_id
       ),
       NewEnrollments AS (
@@ -1109,24 +1111,36 @@ class StudentManageModel {
           classification, enrollment_status, is_current, assignment_id
         )
         SELECT 
-          oe.student_id, 
-          oe.curriculum_id, 
+          ins.student_id,
+          COALESCE(oe.curriculum_id, 1), 
           $2, 
-          NULL, 
+          COALESCE($5::integer, (SELECT current_sem FROM academic_year WHERE year_id = $2)), 
           CASE 
-            WHEN $4::boolean THEN oe.year_level
+            WHEN $4::boolean THEN COALESCE(oe.year_level, '1')
             ELSE COALESCE(
               $3::year_level, 
               LEAST(5, SPLIT_PART(ay_new.year_label, '-', 1)::int - ss.start_year + 1)::text::year_level
             )
           END,
-          oe.classification, 
+          COALESCE(oe.classification, 'New'), 
           'Enrolled', 
           true, 
-          NULL 
-        FROM OldEnrollments oe
-        JOIN StudentStarts ss ON ss.student_id = oe.student_id
-        JOIN academic_year ay_new ON ay_new.year_id = $2
+          (
+            SELECT prev.assignment_id
+            FROM student_education prev
+            JOIN section_assignments sa ON sa.assignment_id = prev.assignment_id
+            WHERE prev.student_id = ins.student_id
+              AND prev.assignment_id IS NOT NULL
+              AND sa.year_id = $2
+              AND sa.semester_id = COALESCE($5::integer, (SELECT current_sem FROM academic_year WHERE year_id = $2))
+            ORDER BY prev.education_id DESC
+            LIMIT 1
+          ) AS assignment_id
+        FROM InputStudents ins
+        LEFT JOIN OldEnrollments oe ON oe.student_id = ins.student_id
+        LEFT JOIN StudentStarts ss ON ss.student_id = ins.student_id
+        CROSS JOIN academic_year ay_new
+        WHERE ay_new.year_id = $2
         RETURNING student_id
       ),
       LatestStatuses AS (
@@ -1138,7 +1152,8 @@ class StudentManageModel {
           ss.verified_by_id, 
           ss.verification_date
         FROM student_status ss
-        JOIN OldEnrollments oe ON oe.student_id = ss.student_id
+        WHERE ss.student_id IN (SELECT student_id FROM InputStudents)
+          AND ss.probation_status IS NOT NULL AND ss.probation_status <> 'None'
         ORDER BY ss.student_id, ss.status_id DESC
       ),
       FallbackStatuses AS (
@@ -1149,10 +1164,10 @@ class StudentManageModel {
             ELSE 'None'::probation_status_type 
           END AS probation_status
         FROM students s
-        JOIN OldEnrollments oe ON oe.student_id = s.student_id
-        WHERE NOT EXISTS (
-          SELECT 1 FROM LatestStatuses ls WHERE ls.student_id = s.student_id
-        )
+        WHERE s.student_id IN (SELECT student_id FROM InputStudents)
+          AND NOT EXISTS (
+            SELECT 1 FROM LatestStatuses ls WHERE ls.student_id = s.student_id
+          )
       )
       INSERT INTO student_status (
         student_id, year_id, semester_id, probation_status, residency_status, residency_year, verified_by_id, verification_date
@@ -1167,7 +1182,6 @@ class StudentManageModel {
         ls.verified_by_id, 
         ls.verification_date
       FROM LatestStatuses ls
-      JOIN NewEnrollments ne ON ne.student_id = ls.student_id
       WHERE NOT EXISTS (
         SELECT 1 FROM student_status ss2 
         WHERE ss2.student_id = ls.student_id 
@@ -1187,16 +1201,14 @@ class StudentManageModel {
         NULL::integer, 
         NULL::date
       FROM FallbackStatuses fs
-      JOIN NewEnrollments ne ON ne.student_id = fs.student_id
       WHERE NOT EXISTS (
         SELECT 1 FROM student_status ss2 
         WHERE ss2.student_id = fs.student_id 
           AND ss2.year_id = $2 
           AND ss2.semester_id IS NULL
       )
-    `, [studentIds, newYearId, newYearLevel, keepLevel]);
+    `, [studentIds, newYearId, newYearLevel, keepLevel, targetSemesterId]);
 
-    console.log(`[rollover] keepLevel=${keepLevel} ids=${studentIds.length} statusRowsInserted=${rowCount}`);
     return rowCount;
   }
 }

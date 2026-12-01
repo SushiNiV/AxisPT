@@ -144,14 +144,43 @@ exports.updateAcademicYear = async (req, res) => {
   res.json({ success: true, message: 'Academic year updated successfully.', data: after });
 };
 
+/** PUT /academic-years/:year_id/semester  Body: { current_sem } */
 exports.updateAcademicYearSemester = async (req, res) => {
   const yearId = parseId(req.params.year_id);
   const currentSem = parseId(req.body?.current_sem);
 
-  const before = await AcademicYearModel.findById(yearId);
-  if (!before) throw new HttpError(404, 'Academic year not found.');
+  let before;
+  let after;
+  let reviewCount = 0;
+  let regularCount = 0;
 
-  const after = await AcademicYearModel.updateSemester(yearId, currentSem).catch(translateDbError);
+  await withTransaction(async (client) => {
+    await AcademicYearModel.lockWrites(client);
+
+    before = await AcademicYearModel.findById(yearId, client);
+    if (!before) throw new HttpError(404, 'Academic year not found.');
+
+    // Only rollover if the year is currently active and the semester actually changed
+    const shouldRollover = before.is_active && before.current_sem !== currentSem;
+
+    if (shouldRollover) {
+      const candidates = await StudentManageModel.getRolloverCandidates(yearId, client);
+      
+      if (candidates.regular.length > 0) {
+        const regularIds = candidates.regular.map(s => s.student_id);
+        await StudentManageModel.executeRollover(regularIds, yearId, null, false, currentSem, client);
+        regularCount = regularIds.length;
+      }
+
+      if (candidates.review.length > 0) {
+        const reviewIds = candidates.review.map(s => s.student_id);
+        await StudentManageModel.executeRollover(reviewIds, yearId, null, true, currentSem, client);
+        reviewCount = reviewIds.length;
+      }
+    }
+
+    after = await AcademicYearModel.updateSemester(yearId, currentSem, client);
+  }).catch(translateDbError);
 
   await audit(req, {
     tableName: 'academic_year',
@@ -161,13 +190,15 @@ exports.updateAcademicYearSemester = async (req, res) => {
     newValues: { current_sem: currentSem },
   });
 
+  if (reviewCount > 0) {
+    notifyRolloverReview(yearId, yearId, before.year_label, reviewCount);
+  }
+
   res.json({ success: true, message: 'Semester updated successfully.', data: after });
 };
 
 /** PUT /academic-years/:year_id/activate  Makes this the only active year. */
 exports.activateAcademicYear = async (req, res) => {
-  console.log('🚨🚨 ACTIVATE ROUTE HIT! YEAR ID:', req.params.year_id);
-  
   const yearId = parseId(req.params.year_id);
 
   let before;
@@ -180,25 +211,22 @@ exports.activateAcademicYear = async (req, res) => {
     before = await AcademicYearModel.findById(yearId, client);
     if (!before) throw new HttpError(404, 'Academic year not found.');
 
-    // Find the currently active year BEFORE we switch to the new one
     const activeYear = await AcademicYearModel.getActive(client);
-    
     after = await AcademicYearModel.setActive(yearId, client);
 
-    // --- ROLLOVER LOGIC ---
     if (activeYear && activeYear.year_id !== yearId) {
       const candidates = await StudentManageModel.getRolloverCandidates(activeYear.year_id, client);
       
       if (candidates.regular.length > 0) {
         const regularIds = candidates.regular.map(s => s.student_id);
-        await StudentManageModel.executeRollover(regularIds, yearId, null, false, client);
+        await StudentManageModel.executeRollover(regularIds, yearId, null, false, after.current_sem, client);
       }
 
       if (candidates.review.length > 0) {
         const reviewIds = candidates.review.map(s => s.student_id);
-        await StudentManageModel.executeRollover(reviewIds, yearId, null, true, client);
+        await StudentManageModel.executeRollover(reviewIds, yearId, null, true, after.current_sem, client);
+        reviewCount = reviewIds.length;
       }
-      reviewCount = candidates.review.length;
     }
   });
 
@@ -209,10 +237,6 @@ exports.activateAcademicYear = async (req, res) => {
     oldValues: { is_active: before.is_active },
     newValues: { is_active: true },
   });
-
-  console.log('--- ACTIVATION DEBUG ---');
-  console.log('reviewCount:', reviewCount);
-  console.log('------------------------');
 
   if (reviewCount > 0) {
     notifyRolloverReview(yearId, before.year_id, after.year_label, reviewCount);

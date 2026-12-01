@@ -108,7 +108,7 @@ export default function NotificationPanel({ open, onClose, unreadCount = 0 }) {
     }
   };
 
-  const handleItemClick = async (item) => {
+    const handleItemClick = async (item) => {
     if (!item.read_at) {
       try {
         const res = await fetch(`${API}/notifications/${item.notification_id}/read`, {
@@ -123,7 +123,22 @@ export default function NotificationPanel({ open, onClose, unreadCount = 0 }) {
         // still navigate below
       }
     }
-    // Resolved from type + role + data, so every role lands on a route that exists.
+
+    // 1. ROLLOVER REVIEW
+    if (item.type === 'rollover_review' && item.data?.action === 'REVIEW_ROLLOVER') {
+      onClose();
+      navigate('/portal/student-management/masterlist?reviewRequired=true');
+      return;
+    }
+
+    // 2. STUDENTS AT RISK
+    if (item.type === 'students_at_risk' && item.data?.studentIds?.length > 0) {
+      onClose();
+      navigate(`/portal/student-management/masterlist?students=${item.data.studentIds.join(',')}`);
+      return;
+    }
+
+    // 3. Fallback
     const to = resolveNotificationLink(item);
     if (to) {
       onClose();

@@ -160,6 +160,60 @@ const AddStudent = ({ onClose, onSuccess, studentToEdit = null, initialData = nu
   const closeConfirm = () => setConfirmState({ isOpen: false });
   const openAlert = (title, message, variant = 'info') => setConfirmState({ isOpen: true, title, message, variant, isAlert: true, onConfirm: closeConfirm, onCancel: closeConfirm });
 
+  // Strip characters that don't belong in each field.
+  const sanitizeInput = (name, value) => {
+    if (typeof value !== 'string') return value;
+
+    // Person names: letters (incl. ñ and accents), spaces, periods, apostrophes, hyphens
+    if ([
+      'firstName', 'middleName', 'lastName',
+      'fatherFirstName', 'fatherMiddleName', 'fatherLastName',
+      'motherFirstName', 'motherMiddleName', 'motherLastName',
+      'guardianFirstName', 'guardianMiddleName', 'guardianLastName'
+    ].includes(name)) {
+      return value.replace(/[^\p{L}\s.'-]/gu, '').replace(/\s{2,}/g, ' ');
+    }
+    // Suffix: letters, periods, spaces (Jr., Sr., III)
+    if (['suffix', 'fatherSuffix', 'motherSuffix', 'guardianSuffix'].includes(name)) {
+      return value.replace(/[^\p{L}\s.]/gu, '').replace(/\s{2,}/g, ' ');
+    }
+    // Student number: letters, numbers, hyphens (no spaces)
+    if (name === 'studentNumber') {
+      return value.replace(/[^a-zA-Z0-9-]/g, '');
+    }
+    // Email: standard email characters only (no spaces)
+    if (name === 'email') {
+      return value.replace(/[^a-zA-Z0-9@._%+-]/g, '');
+    }
+    // Phone / landline / contact numbers: digits, +, -, parentheses, spaces
+    if (['phoneNumber', 'landline', 'fatherContact', 'motherContact', 'guardianContact'].includes(name)) {
+      return value.replace(/[^0-9+\-()\s]/g, '').replace(/\s{2,}/g, ' ');
+    }
+    // Height / weight: digits and a decimal point
+    if (['height', 'weight'].includes(name)) {
+      return value.replace(/[^0-9.]/g, '');
+    }
+    // Religion, nationality, language: letters, spaces and basic punctuation
+    if (['religion', 'nationality', 'language'].includes(name)) {
+      return value.replace(/[^\p{L}\s.,'/-]/gu, '').replace(/\s{2,}/g, ' ');
+    }
+    // Addresses, place of birth, school names, occupations, visual problems:
+    // letters, numbers, spaces and common punctuation
+    if ([
+      'placeOfBirth', 'visualProblems', 'highschoolGraduated', 'schoolAddress',
+      'permHouseNo', 'permStreet', 'permSubdivision', 'permBarangay', 'permCity', 'permProvince',
+      'provHouseNo', 'provStreet', 'provSubdivision', 'provBarangay', 'provCity', 'provProvince',
+      'fatherOccupation', 'motherOccupation', 'guardianOccupation'
+    ].includes(name)) {
+      return value.replace(/[^\p{L}\p{N}\s.,&()#'/-]/gu, '').replace(/\s{2,}/g, ' ');
+    }
+    // Free-text fields (textareas / reason): allow a bit more punctuation, keep line breaks
+    if (['awardsHonors', 'hobbiesInterests', 'futureCareer', 'academicClubsExtracurr', 'statusReason'].includes(name)) {
+      return value.replace(/[^\p{L}\p{N}\s.,&()'"/;:!?-]/gu, '').replace(/[ \t]{2,}/g, ' ');
+    }
+    return value;
+  };
+
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setIsDirty(true);
@@ -173,7 +227,7 @@ const AddStudent = ({ onClose, onSuccess, studentToEdit = null, initialData = nu
       return;
     }
 
-    setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
+    setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : sanitizeInput(name, value) }));
   };
 
   const handleSubmit = async (e) => {
