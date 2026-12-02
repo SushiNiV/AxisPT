@@ -26,6 +26,12 @@ const RESET_REQUESTED =
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
+console.log(
+  'GOOGLE env keys:',
+  Object.keys(process.env).filter((k) => k.toUpperCase().includes('GOOGLE')).map((k) => JSON.stringify(k))
+);
+
+
 // ---------------------------------------------------------------- passwords
 const isBcryptHash = (h) => typeof h === 'string' && /^\$2[aby]\$/.test(h);
 

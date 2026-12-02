@@ -29,7 +29,11 @@ const snapshot = (f) =>
     is_active: f.is_active ?? f.account_status,
   };
 
-
+const assertNotSelf = (req, userId, message) => {
+  if (Number(req.user.id) === Number(userId)) {
+    throw new HttpError(400, message);
+  }
+};
 
 // undefined => "not provided" (leave unchanged); null/'' => clear it.
 async function resolveDesignationId({ designation_id, new_designation_name }, client) {
@@ -113,6 +117,14 @@ exports.update = async (req, res) => {
   role_id, designation_id, new_designation_name, is_active, program_id,
   } = req.body ?? {};
 
+  if (Number(req.user.id) === userId) {
+    if (is_active === false) {
+      throw new HttpError(400, 'You cannot deactivate your own account.');
+    }
+    if (role_id) {
+      throw new HttpError(400, 'You cannot change your own role.');
+    }
+  }
   const before = await FacultyModel.getByUserId(userId);
   if (!before) throw new HttpError(404, 'User not found.');
 
@@ -164,6 +176,7 @@ exports.update = async (req, res) => {
 // -------------------------------------------------- deactivate / restore
 exports.remove = async (req, res) => {
   const userId = parseId(req.params.id);
+  assertNotSelf(req, userId, 'You cannot archive your own account.');
   const before = await FacultyModel.getByUserId(userId);
   if (!before) throw new HttpError(404, 'User not found.');
 
