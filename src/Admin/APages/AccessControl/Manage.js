@@ -14,6 +14,14 @@ import Chip from '../../../Components/ui/Chip';
 
 const TH = 'sticky top-0 z-10 border-b !border-line bg-surface-2 px-3 py-3 text-xs font-semibold text-ink-2';
 
+const getCurrentUserId = () => {
+  try {
+    const t = sessionStorage.getItem('token') || localStorage.getItem('token');
+    const payload = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload)).id;
+  } catch { return null; }
+};
+
 function AManage() {
   const isMobile = useMediaQuery('(max-width: 768px)'); 
   
@@ -85,7 +93,8 @@ function AManage() {
       });
       const data = await response.json();
       if (data.success) {
-        setUsers(data.data);
+        const me = Number(getCurrentUserId());
+        setUsers(data.data.filter((u) => Number(u.user_id) !== me));
       } else {
         setError(data.message || "Failed to fetch users");
       }
@@ -368,7 +377,7 @@ function AManage() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-ink-2">{user.designation_name || '—'}</td>
+                      
                       <td className="px-3 py-3 text-ink-2"><Badge tone="neutral">{formatRoleName(user.role_id)}</Badge></td>
                       <td className="px-3 py-3 text-ink-2">{user.designation_name || '—'}</td>
                       <td className="px-3 py-3 text-ink-2">{user.email || '—'}</td>
