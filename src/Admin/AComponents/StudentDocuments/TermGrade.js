@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './TermGrade.css';
 import EditableField from './EditableField';
 
@@ -13,6 +13,9 @@ const INFO_ROWS = [
   ['Email:', 'Adviser:', 'border-bottom'],
 ];
 const TERMS = ['PRELIMINARY TERM', 'MIDTERM', 'FINAL'];
+
+const DENSITY_TIERS = ['density-cozy', 'density-compact', 'density-tight', 'density-tiny'];
+const PAGE_HEIGHT_PX = (330.2 / 25.4) * 96; // folio 8.5 x 13 in = 1248px
 
 const TermGradeSkeleton = () => (
   <div className="term-container density-cozy tg-sk-root" role="status" aria-busy="true" aria-label="Loading term grades">
@@ -53,24 +56,36 @@ const TermGradeSkeleton = () => (
 );
 
 const TermGrade = ({ data, loading = false, error = null, onReady, isEditing = false, onUpdate }) => {
+  const containerRef = useRef(null);
+  const [tier, setTier] = useState(0);
+
   useEffect(() => {
     if (!loading && data && typeof onReady === 'function') onReady();
   }, [loading, data, onReady]);
 
+
+ useLayoutEffect(() => {
+  const el = containerRef.current;
+  if (!el || isEditing) return;   // don't re-measure while editing: inputs are taller than text
+
+  const fitPage = () => {
+    let i = 0;
+    for (; i < DENSITY_TIERS.length; i++) {
+      el.classList.remove(...DENSITY_TIERS);
+      el.classList.add(DENSITY_TIERS[i]);
+      if (el.offsetHeight <= PAGE_HEIGHT_PX + 1) break;
+    }
+    setTier(Math.min(i, DENSITY_TIERS.length - 1));
+  };
+
+  fitPage();
+  const raf = requestAnimationFrame(fitPage); 
+  return () => cancelAnimationFrame(raf);
+}, [data, loading, error, isEditing]);
+
   if (loading) return <TermGradeSkeleton />;
   if (error)   return <div className="term-container" role="alert">{error}</div>;
   if (!data)   return <div className="term-container">No data available</div>;
-
-  const courseCount = Math.max(
-    data.prelimCourses?.length || 0,
-    data.midtermCourses?.length || 0,
-    data.finalCourses?.length || 0
-  );
-  const densityClass =
-    courseCount <= 6 ? 'density-cozy' :
-    courseCount <= 9 ? 'density-compact' :
-    courseCount <= 13 ? 'density-tight' :
-    'density-tiny';
 
   const handleFieldChange = (field, newValue) => {
     if (onUpdate) onUpdate({ ...data, [field]: newValue });
@@ -126,8 +141,8 @@ const TermGrade = ({ data, loading = false, error = null, onReady, isEditing = f
   const residencyYear = data.residencyYear || '';
 
   return (
-    <div className={`term-container ${densityClass}`}>
-      <div className="term-title">STUDENT TERM GRADE RECORDS</div>
+  <div ref={containerRef} className={`term-container ${DENSITY_TIERS[tier]}`}>
+    <div className="term-title">STUDENT TERM GRADE RECORDS</div>
 
       {/* Personal Information */}
       <div className="grid-row four-columns border">
