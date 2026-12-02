@@ -150,7 +150,16 @@ label {
 
 .four-cols-address {
   display: grid;
-  grid-template-columns: 50px 1fr 2fr 1.5fr; 
+  grid-template-columns: fit-content(180px) 1fr 2fr 1.5fr;
+}
+.four-cols-address > .sfinput-group:nth-child(2) {
+  min-width: 50px;
+}
+
+/* Breathing room inside every cell; 0.5rem matches the label's own inset,
+   so long answers line up under their label */
+.sfinput-group > .fit {
+  margin: 0 0.5rem;
 }
 
 .col-small-left {

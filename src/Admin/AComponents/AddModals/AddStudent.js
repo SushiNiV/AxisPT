@@ -426,9 +426,9 @@ const AddStudent = ({ onClose, onSuccess, studentToEdit = null, initialData = nu
               {openSection === 'permanent' && (
                 <div className="animate-in fade-in slide-in-from-top-2 border-t border-line/50 bg-surface px-5 py-5 duration-200">
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <TextField label="House No. / Street" name="permHouseNo" value={formData.permHouseNo} onChange={handleChange} />
-                    <TextField label="Subdivision / Street" name="permStreet" value={formData.permStreet} onChange={handleChange} />
-                    <TextField label="Barangay" name="permBarangay" value={formData.permBarangay} onChange={handleChange} />
+                    <TextField label="House No." name="permHouseNo" value={formData.permHouseNo} onChange={handleChange} />
+                    <TextField label="Street" name="permStreet" value={formData.permStreet} onChange={handleChange} />
+                    <TextField label="Barangay/Subdivision" name="permBarangay" value={formData.permBarangay} onChange={handleChange} />
                     <TextField label="City / Municipality" name="permCity" value={formData.permCity} onChange={handleChange} />
                     <TextField label="Province" name="permProvince" value={formData.permProvince} onChange={handleChange} />
                   </div>
