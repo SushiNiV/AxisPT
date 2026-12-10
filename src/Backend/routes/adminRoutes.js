@@ -74,6 +74,7 @@ router.post('/students/:id/grades/:courseId/archive', ...staff, gradeController.
 router.post('/students/:id/grades/:courseId/restore', ...staff, gradeController.restoreStudentGrade);
 router.delete('/students/:id/grades/:courseId/empty', ...staff, gradeController.deleteEmptyStudentGrade);
 router.get('/courses/gradable', ...staff, gradeController.getGradableCourses); // keep above '/courses/:id'
+router.get('/courses/:courseId/sections', ...staff, gradeController.getCourseSections);
 
 // ---------- Documents ----------
 router.get('/student-form/:id', ...staff, documentController.getStudentFormById);

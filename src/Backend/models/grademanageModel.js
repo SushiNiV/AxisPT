@@ -261,11 +261,12 @@ class GradeManageModel {
       ),
       db.query(
         `SELECT
-           g.grade_id, g.course_id, g.year_id, g.semester_id, g.year_level,
+           g.grade_id, g.course_id, g.year_id, g.semester_id, g.year_level,g.section_assignment_id,
            g.final_grade, g.remarks,
            g.prelim_raw, g.prelim_transmuted,
            g.midterm_raw, g.midterm_transmuted,
            g.final_raw, g.final_transmuted,
+           g.section_assignment_id,
            gc.term, gc.component_name, gc.score
          FROM grades g
          LEFT JOIN grade_components gc ON gc.grade_id = g.grade_id
@@ -289,6 +290,7 @@ class GradeManageModel {
           yearId: row.year_id,
           semesterId: row.semester_id,
           yearLevel: row.year_level,
+          sectionAssignmentId: row.section_assignment_id,
           finalGrade: row.final_grade,
           remarks: row.remarks,
           prelim_raw: row.prelim_raw,
@@ -403,7 +405,7 @@ class GradeManageModel {
   static async getGradeSnapshots(studentId, semesterId, courseIds, client = db) {
     const { rows } = await client.query(
       `SELECT g.grade_id, g.course_id, g.year_level, g.semester_id,
-              g.final_grade, g.remarks,
+              g.final_grade, g.remarks, g.section_assignment_id,
               g.prelim_raw, g.prelim_transmuted, g.midterm_raw, g.midterm_transmuted,
               g.final_raw, g.final_transmuted,
               COALESCE((SELECT json_object_agg(gc.term::text || ':' || gc.component_name, gc.score
@@ -447,6 +449,7 @@ class GradeManageModel {
       prereqMissing: eligibility.missing,
       prereqMissingIds: eligibility.missingIds,
       gradeId: attempt?.gradeId || null,
+      sectionAssignmentId: attempt?.sectionAssignmentId ?? null,
       finalGrade: attempt?.finalGrade ?? cumulative.finalGrade,
       remarks: attempt?.remarks || cumulative.remarks,
       prelim_raw: attempt?.prelim_raw ?? null,
@@ -620,8 +623,6 @@ class GradeManageModel {
     const course = courseRows[0];
     if (!course) throw new HttpError(400, `Course ${courseId} not found.`);
 
-    // A student may hold grades for a year they have not reached (advance or
-    // off-curriculum courses), but not for a year beyond the program's length.
     if (context?.total_year && Number(yearLevel) > Number(context.total_year)) {
       throw new HttpError(
         400,
@@ -641,15 +642,17 @@ class GradeManageModel {
     const category = GradingEngine.getCourseCategory(course);
     const { finalGrade, remarks: computedRemarks } =
       GradingEngine.computeCumulativeGrade(course, scoresByTerm);
-    // A remark picked manually in the UI wins over the computed one.
+
     const remarks = entry.remarks || computedRemarks;
+    const hasSection = entry.sectionAssignmentId !== undefined;
+    const sectionAssignmentId = entry.sectionAssignmentId ? Number(entry.sectionAssignmentId) : null;
 
     const { rows } = await client.query(
       `INSERT INTO grades
          (student_id, course_id, year_id, semester_id, year_level, faculty_id, final_grade, remarks,
           prelim_raw, prelim_transmuted, midterm_raw, midterm_transmuted,
-          final_raw, final_transmuted, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+          final_raw, final_transmuted, section_assignment_id, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
        ON CONFLICT (student_id, course_id, year_id, semester_id, year_level) DO UPDATE SET
          faculty_id = EXCLUDED.faculty_id,
          final_grade = EXCLUDED.final_grade,
@@ -660,6 +663,8 @@ class GradeManageModel {
          midterm_transmuted = EXCLUDED.midterm_transmuted,
          final_raw = EXCLUDED.final_raw,
          final_transmuted = EXCLUDED.final_transmuted,
+         section_assignment_id = CASE WHEN $16::boolean THEN EXCLUDED.section_assignment_id
+                                      ELSE grades.section_assignment_id END,
          archived_at = NULL,
          archive_reason = NULL,
          updated_at = NOW()
@@ -670,6 +675,7 @@ class GradeManageModel {
         toNumberOrNull(entry.prelim_raw), toNumberOrNull(entry.prelim_transmuted),
         toNumberOrNull(entry.midterm_raw), toNumberOrNull(entry.midterm_transmuted),
         toNumberOrNull(entry.final_raw), toNumberOrNull(entry.final_transmuted),
+        sectionAssignmentId, hasSection,
       ]
     );
     const gradeId = rows[0].grade_id;
@@ -837,6 +843,31 @@ class GradeManageModel {
     return rows[0] ?? null;
   }
 
+    /** Current-term sections that offer a course (for the grade modal's Section dropdown). */
+  static async getSectionsOfferingCourse(courseId, client = db) {
+    const { rows } = await client.query(
+      `SELECT sa.assignment_id, sa.semester_id, s.section_name, p.program_abbr,
+              sa.year_level, sem.semester_label
+         FROM section_assignments sa
+         JOIN sections s ON s.section_id = sa.section_id
+         JOIN programs p ON p.program_id = s.program_id
+         JOIN semester sem ON sem.semester_id = sa.semester_id
+         JOIN academic_year ay ON ay.year_id = sa.year_id AND ay.is_active = true
+                              AND sa.semester_id = ay.current_sem
+        WHERE sa.is_active = true
+          AND EXISTS (
+            SELECT 1 FROM curriculum_courses cc
+              JOIN curricula c ON c.curriculum_id = cc.curriculum_id AND c.program_id = s.program_id
+             WHERE cc.course_id = $1
+               AND cc.year_level = sa.year_level::text::int AND cc.semester_id = sa.semester_id
+               AND (c.is_active = true OR c.curriculum_id IN
+                    (SELECT curriculum_id FROM student_education WHERE assignment_id = sa.assignment_id)))
+        ORDER BY p.program_abbr, s.section_name`,
+      [courseId]
+    );
+    return rows;
+  }
+  
   /**
    * @returns {Promise<object[]>} the student's archived grades, newest first
    */

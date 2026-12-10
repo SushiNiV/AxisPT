@@ -97,6 +97,22 @@ async function auditGradeChanges(req, studentId, before, after) {
   }
 }
 
+/** Checks each chosen section offers the course this term. null/'' means the home section. */
+async function normalizeSectionChoices(grades) {
+  const offers = new Map();
+  for (const g of grades) {
+    if (g.sectionAssignmentId === undefined) continue; // not sent: leave as is
+    if (g.sectionAssignmentId === null || g.sectionAssignmentId === '') { g.sectionAssignmentId = null; continue; }
+    const courseId = Number(g.courseId);
+    if (!offers.has(courseId)) offers.set(courseId, await SectionModel.getSectionsOfferingCourse(courseId));
+    const match = offers.get(courseId).find((s) => Number(s.assignment_id) === Number(g.sectionAssignmentId));
+    if (!match || Number(match.semester_id) !== Number(g.semesterId)) {
+      throw new HttpError(400, 'The selected section does not offer this course in this semester.');
+    }
+    g.sectionAssignmentId = match.assignment_id;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Handlers: reading
 // ---------------------------------------------------------------------------
@@ -191,6 +207,11 @@ exports.updateStudentGrades = async (req, res) => {
     if ([...eligibility.values()].some((e) => !e.eligible)) {
       throw new HttpError(403, 'A prerequisite for one of these courses has not been passed. Ask a CPT administrator.');
     }
+    grades.forEach((g) => { delete g.sectionAssignmentId; }); 
+  }
+
+    else {
+    await normalizeSectionChoices(grades);
   }
 
   const courseIds = [...new Set(grades.map((g) => Number(g.courseId)))];
@@ -310,4 +331,10 @@ exports.restoreStudentGrade = async (req, res) => {
   });
 
   res.status(200).json({ success: true, message: 'Grade restored successfully.' });
+};
+
+  /** GET /courses/:courseId/sections  Current-term sections offering this course. */
+exports.getCourseSections = async (req, res) => {
+    const data = await SectionModel.getSectionsOfferingCourse(parseId(req.params.courseId));
+    res.status(200).json({ success: true, data });
 };

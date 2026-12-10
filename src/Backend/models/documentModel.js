@@ -346,7 +346,7 @@ class DocumentModel {
 
     const [{ scoresByCourse, facultyByCourse }, assignedFaculty] = await Promise.all([
       this._loadScores(studentId, courses, context),
-      this._loadAssignedFaculty(context.assignment_id, courses.map((c) => c.course_id)),
+      this._loadAssignedFaculty(studentId, context, courses.map((c) => c.course_id)),
     ]);
 
     // Grade maths per course, once: shared by the three term tables.
@@ -434,17 +434,21 @@ class DocumentModel {
    * @private
    * @returns {Promise<Map<number, string>>}
    */
-  static async _loadAssignedFaculty(assignmentId, courseIds) {
+  static async _loadAssignedFaculty(studentId, context, courseIds) {
     const result = new Map();
-    if (!assignmentId || courseIds.length === 0) return result;
+    if (courseIds.length === 0) return result;
 
     const { rows } = await db.query(
       `SELECT scf.course_id, scf.role, f.last_name, f.first_name
          FROM section_course_faculty scf
          JOIN faculties f ON f.faculty_id = scf.faculty_id
-        WHERE scf.assignment_id = $1 AND scf.course_id = ANY($2::int[])
+         LEFT JOIN grades g ON g.student_id = $2 AND g.course_id = scf.course_id
+                           AND g.archived_at IS NULL
+                           AND g.year_level::text = $3 AND g.semester_id = $4
+        WHERE scf.course_id = ANY($1::int[])
+          AND scf.assignment_id = COALESCE(g.section_assignment_id, $5::int)
         ORDER BY f.last_name, f.first_name`,
-      [assignmentId, courseIds]
+      [courseIds, studentId, String(context.year_level), Number(context.semester_id), context.assignment_id ?? null]
     );
 
     const byCourse = new Map();
@@ -457,7 +461,6 @@ class DocumentModel {
     }
     return result;
   }
-
   // -------------------------------------------------------------------------
   // Course outline
   // -------------------------------------------------------------------------

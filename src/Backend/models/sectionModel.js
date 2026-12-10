@@ -190,15 +190,33 @@ class SectionModel {
    * Grade slots an instructor may edit for one student right now: courses they teach
    * in a current-term section the student is enrolled in.
    */
-  static async getInstructorSlots(facultyId, studentId, client = db) {
+    static async getInstructorSlots(facultyId, studentId, client = db) {
     const { rows } = await client.query(
-      `SELECT scf.course_id, sa.year_level, sa.semester_id
+      `WITH current_assignments AS (
+         SELECT sa.assignment_id, sa.year_id, sa.semester_id, sa.year_level
+           FROM section_assignments sa
+           JOIN academic_year ay ON ay.year_id = sa.year_id AND ay.is_active = true
+                                AND sa.semester_id = ay.current_sem
+          WHERE sa.is_active = true
+       )
+       SELECT scf.course_id, ca.year_level, ca.semester_id
          FROM section_course_faculty scf
-         JOIN section_assignments sa ON sa.assignment_id = scf.assignment_id AND sa.is_active = true
-         JOIN academic_year ay ON ay.year_id = sa.year_id AND ay.is_active = true
-                              AND sa.semester_id = ay.current_sem
-         JOIN student_education se ON se.assignment_id = sa.assignment_id AND se.student_id = $2
-        WHERE scf.faculty_id = $1`,
+         JOIN current_assignments ca ON ca.assignment_id = scf.assignment_id
+         JOIN student_education se ON se.assignment_id = ca.assignment_id AND se.student_id = $2
+        WHERE scf.faculty_id = $1
+          AND NOT EXISTS (SELECT 1 FROM grades g
+                           WHERE g.student_id = $2 AND g.course_id = scf.course_id
+                             AND g.archived_at IS NULL AND g.year_id = ca.year_id
+                             AND g.semester_id = ca.semester_id
+                             AND g.section_assignment_id IS NOT NULL
+                             AND g.section_assignment_id <> ca.assignment_id)
+       UNION
+       SELECT scf.course_id, ca.year_level, ca.semester_id
+         FROM grades g
+         JOIN section_course_faculty scf ON scf.assignment_id = g.section_assignment_id
+                                        AND scf.course_id = g.course_id AND scf.faculty_id = $1
+         JOIN current_assignments ca ON ca.assignment_id = scf.assignment_id
+        WHERE g.student_id = $2 AND g.archived_at IS NULL`,
       [facultyId, studentId]
     );
     return rows;
